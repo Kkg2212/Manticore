@@ -1,0 +1,12 @@
+/data/
+/models/
+/runs/
+.env
+.venv/
+__pycache__/
+.DS_Store
+*.npz
+*.pt
+*.onnx
+.pytest_cache/
+.ruff_cache/

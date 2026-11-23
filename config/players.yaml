@@ -1,0 +1,38 @@
+# Elite players whose games get their own player embedding.
+#
+# `index` is the numeric id written into shards and fed to the network. Never renumber an
+# existing player; 0 is reserved for generic humans. Accounts stay `verified: false` until
+# their profile has been checked against the platform API, and ingest skips unverified ones.
+players:
+  - player_id: carlsen
+    index: 1
+    name: Magnus Carlsen
+    accounts:
+      - {platform: chesscom, handle: MagnusCarlsen, verified: false}
+      - {platform: lichess, handle: DrNykterstein, verified: false}
+      - {platform: lichess, handle: DrDrunkenstein, verified: false}
+
+  - player_id: nakamura
+    index: 2
+    name: Hikaru Nakamura
+    accounts:
+      - {platform: chesscom, handle: Hikaru, verified: false}
+
+  - player_id: caruana
+    index: 3
+    name: Fabiano Caruana
+    accounts:
+      - {platform: chesscom, handle: FabianoCaruana, verified: false}
+
+  - player_id: praggnanandhaa
+    index: 4
+    name: R Praggnanandhaa
+    accounts:
+      - {platform: chesscom, handle: rpragchess, verified: false}
+
+  - player_id: firouzja
+    index: 5
+    name: Alireza Firouzja
+    accounts:
+      - {platform: chesscom, handle: Firouzja2003, verified: false}
+      - {platform: lichess, handle: alireza2003, verified: false}
