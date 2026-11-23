@@ -98,6 +98,15 @@ class Paths:
         return self.data / "state.sqlite"
 
     @property
+    def imports(self) -> Path:
+        """Drop folder for PGN files to import by hand (``humannet ingest --source local``)."""
+        return self.data / "import"
+
+    @property
+    def http_cache(self) -> Path:
+        return self.data / "cache" / "http"
+
+    @property
     def models(self) -> Path:
         return self.root / "models"
 
@@ -116,6 +125,10 @@ class Paths:
     @property
     def runs(self) -> Path:
         return self.root / "runs"
+
+    @property
+    def logs(self) -> Path:
+        return self.runs / "logs"
 
     @property
     def bench(self) -> Path:
@@ -153,7 +166,15 @@ class Paths:
 
     def ensure_dirs(self) -> None:
         """Create the gitignored working directories if they are missing."""
-        for path in (self.raw, self.shards, self.checkpoints, self.best, self.runs):
+        for path in (
+            self.raw,
+            self.imports,
+            self.shards,
+            self.http_cache,
+            self.checkpoints,
+            self.best,
+            self.logs,
+        ):
             path.mkdir(parents=True, exist_ok=True)
 
 

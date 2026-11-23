@@ -7,10 +7,45 @@ and ``--set KEY=VALUE`` (single overrides), both repeatable.
 from __future__ import annotations
 
 import argparse
+import json
+import logging
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
 
-from humannet.config import ConfigError, dump_yaml, load_config
+from humannet.config import ConfigError, dump_yaml, load_config, load_env, load_players
+from humannet.paths import Paths, check_month, get_paths
+
+INGEST_SOURCES = ("chesscom", "lichess_elite", "lichess_top", "lichess_dump")
+_logging_ready = False
+
+
+def _setup_logging(paths: Paths) -> None:
+    global _logging_ready
+    if _logging_ready:
+        return
+    paths.logs.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    for handler in (
+        logging.StreamHandler(),
+        logging.FileHandler(paths.logs / "humannet.log", encoding="utf-8"),
+    ):
+        handler.setFormatter(fmt)
+        root.addHandler(handler)
+    # httpx logs every request at INFO, which drowns everything else.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    _logging_ready = True
+
+
+def _month(value: str) -> str:
+    try:
+        return check_month(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _common_options() -> argparse.ArgumentParser:
@@ -41,7 +76,67 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     common = _common_options()
     sub.add_parser("config", parents=[common], help="print the effective configuration as YAML")
+
+    ingest = sub.add_parser("ingest", parents=[common], help="fetch new human games")
+    ingest.add_argument("--source", default="all", choices=["all", *INGEST_SOURCES, "local"])
+    ingest.add_argument(
+        "--months", nargs="+", type=_month, metavar="YYYY-MM", help="dump months (lichess_dump)"
+    )
+    ingest.add_argument(
+        "--max-games", type=int, metavar="N", help="accepted games per dump month, 0 = no cap"
+    )
+    ingest.add_argument(
+        "--max-gb",
+        type=float,
+        metavar="GB",
+        help="compressed GB streamed per dump month, 0 = no cap",
+    )
+    ingest.add_argument(
+        "--file", type=Path, help="one PGN to import (--source local); default: all of data/import"
+    )
+    ingest.add_argument(
+        "--player", help="folder name for --file, normally a player_id (default: the file name)"
+    )
+    sub.add_parser(
+        "verify-players", parents=[common], help="check the accounts in config/players.yaml"
+    )
+    sub.add_parser("stats", parents=[common], help="games and positions per source/player/month")
     return parser
+
+
+def _verify_players(paths: Paths) -> int:
+    from humannet.ingest.http import HttpClient
+    from humannet.ingest.verify import check_chesscom, check_lichess
+    from humannet.stats import format_table
+
+    env = load_env(paths)
+    players = load_players(paths=paths)
+    with (
+        HttpClient(env.user_agent, token=env.lichess_token) as lichess,
+        HttpClient(env.user_agent) as plain,
+    ):
+        checks = check_lichess(lichess, players) + check_chesscom(plain, players)
+    rows = [
+        [
+            c.player_id,
+            c.platform,
+            c.handle,
+            c.status,
+            c.title or "-",
+            c.real_name or "-",
+            c.last_seen or "-",
+            c.reason,
+        ]
+        for c in checks
+    ]
+    headers = ["player", "platform", "handle", "status", "title", "real name", "last seen", "why"]
+    print(format_table(headers, rows))
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    out = paths.runs / f"verify-players-{stamp}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps([asdict(c) for c in checks], indent=1), encoding="utf-8")
+    print(f"\nreport written to {out}")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -52,8 +147,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
+    paths = get_paths()
     if args.command == "config":
         sys.stdout.write(dump_yaml(cfg))
+    elif args.command == "ingest":
+        from humannet.ingest.runner import run_ingest
+
+        files = None
+        if args.file or args.player:
+            if args.source != "local" or not args.file:
+                print("--file/--player go with --source local", file=sys.stderr)
+                return 2
+            if not args.file.is_file():
+                print(f"no such file: {args.file}", file=sys.stderr)
+                return 2
+            files = [(args.file, args.player or args.file.stem)]
+        _setup_logging(paths)
+        summaries = run_ingest(
+            cfg,
+            paths,
+            args.source,
+            months=args.months,
+            max_games=args.max_games,
+            max_gb=args.max_gb,
+            files=files,
+        )
+        print()
+        for summary in summaries:
+            print(summary.describe())
+    elif args.command == "verify-players":
+        _setup_logging(paths)
+        return _verify_players(paths)
+    elif args.command == "stats":
+        from humannet.stats import report
+
+        print(report(paths))
     return 0
 
 

@@ -1,0 +1,112 @@
+{
+ "users": [
+  {
+   "id": "chxrnish",
+   "username": "chxrnish",
+   "perfs": {
+    "blitz": {
+     "rating": 3001,
+     "progress": 45
+    }
+   },
+   "title": "FM"
+  },
+  {
+   "id": "real_g13m37",
+   "username": "Real_G13M37",
+   "perfs": {
+    "blitz": {
+     "rating": 2959,
+     "progress": 7
+    }
+   }
+  },
+  {
+   "id": "tuzakli_egitim",
+   "username": "Tuzakli_Egitim",
+   "perfs": {
+    "blitz": {
+     "rating": 2946,
+     "progress": 17
+    }
+   },
+   "title": "FM"
+  },
+  {
+   "id": "aworldidontknow",
+   "username": "AWorldIDontKnow",
+   "perfs": {
+    "blitz": {
+     "rating": 2946,
+     "progress": 34
+    }
+   }
+  },
+  {
+   "id": "dr_tiger",
+   "username": "Dr_Tiger",
+   "perfs": {
+    "blitz": {
+     "rating": 2935,
+     "progress": 8
+    }
+   },
+   "title": "GM"
+  },
+  {
+   "id": "knightcheckshadow",
+   "username": "KnightCheckShadow",
+   "perfs": {
+    "blitz": {
+     "rating": 2928,
+     "progress": -23
+    }
+   }
+  },
+  {
+   "id": "asdert9",
+   "username": "asdert9",
+   "perfs": {
+    "blitz": {
+     "rating": 2926,
+     "progress": -14
+    }
+   }
+  },
+  {
+   "id": "realdavidnavara",
+   "username": "RealDavidNavara",
+   "perfs": {
+    "blitz": {
+     "rating": 2921,
+     "progress": 15
+    }
+   },
+   "title": "GM"
+  },
+  {
+   "id": "cutemouse83",
+   "username": "cutemouse83",
+   "perfs": {
+    "blitz": {
+     "rating": 2911,
+     "progress": 3
+    }
+   },
+   "title": "GM",
+   "online": true
+  },
+  {
+   "id": "vladimirovich9000",
+   "username": "Vladimirovich9000",
+   "perfs": {
+    "blitz": {
+     "rating": 2908,
+     "progress": -4
+    }
+   },
+   "title": "GM",
+   "online": true
+  }
+ ]
+}

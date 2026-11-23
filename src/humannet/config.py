@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get
 
 import yaml
 
-from humannet.paths import Paths, get_paths
+from humannet.paths import Paths, check_month, get_paths
 
 if TYPE_CHECKING:
     import torch
@@ -62,11 +62,69 @@ class DataConfig:
     source_weights: dict[str, float] = field(
         default_factory=lambda: {"lichess_dump": 0.6, "elite": 0.3, "lichess_top": 0.1}
     )
+    allow_variants: bool = False
 
     def validate(self) -> None:
         weights = self.source_weights.values()
         if any(w < 0 for w in weights) or sum(weights) <= 0:
             raise ConfigError("data.source_weights must be non-negative with a positive sum")
+
+
+LICHESS_PERFS = frozenset(
+    {"ultraBullet", "bullet", "blitz", "rapid", "classical", "correspondence"}
+)
+
+
+@dataclass
+class LichessIngestConfig:
+    perf_types: list[str] = field(default_factory=lambda: ["blitz", "rapid", "classical"])
+    top_perfs: list[str] = field(default_factory=lambda: ["blitz", "rapid", "classical"])
+    top_n: int = _bounded(20, ge=1, le=200)
+    top_backfill_games: int = _bounded(500, ge=0)
+    elite_backfill_games: int = _bounded(0, ge=0)
+
+    def validate(self) -> None:
+        unknown = sorted((set(self.perf_types) | set(self.top_perfs)) - LICHESS_PERFS)
+        if unknown:
+            raise ConfigError(f"unknown lichess perf type(s): {', '.join(unknown)}")
+
+
+@dataclass
+class ChesscomIngestConfig:
+    backfill_months: int = _bounded(0, ge=0)
+
+
+@dataclass
+class DumpIngestConfig:
+    months: list[str] = field(default_factory=list)
+    max_games: int = _bounded(50_000, ge=0)
+    max_gb: float = _bounded(0.0, ge=0)
+
+    def validate(self) -> None:
+        for month in self.months:
+            try:
+                check_month(month)
+            except ValueError as exc:
+                raise ConfigError(f"ingest.dump.months: {exc}") from None
+
+
+@dataclass
+class HttpConfig:
+    timeout_s: float = _bounded(60.0, gt=0)
+    max_retries: int = _bounded(5, ge=0)
+    backoff_s: float = _bounded(60.0, ge=60)
+    backoff_max_s: float = _bounded(900.0, ge=60)
+    retry_wait_s: float = _bounded(5.0, ge=0)
+    min_interval_s: float = _bounded(0.0, ge=0)
+
+
+@dataclass
+class IngestConfig:
+    batch_size: int = _bounded(500, ge=1)
+    lichess: LichessIngestConfig = field(default_factory=LichessIngestConfig)
+    chesscom: ChesscomIngestConfig = field(default_factory=ChesscomIngestConfig)
+    dump: DumpIngestConfig = field(default_factory=DumpIngestConfig)
+    http: HttpConfig = field(default_factory=HttpConfig)
 
 
 @dataclass
@@ -142,6 +200,7 @@ class Config:
     seed: int = _bounded(1234, ge=0)
     device: Literal["auto", "mps", "cuda", "cpu"] = "auto"
     data: DataConfig = field(default_factory=DataConfig)
+    ingest: IngestConfig = field(default_factory=IngestConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
@@ -461,7 +520,7 @@ _PLAYER_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 class Account:
     """One platform account. Stays unverified until its profile has been checked."""
 
-    platform: Literal["lichess", "chesscom"]
+    platform: Literal["lichess", "chesscom", "otb"]
     handle: str
     verified: bool = False
     note: str = ""

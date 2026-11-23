@@ -12,6 +12,30 @@ data:
   shard_size: 250000
   shuffle_buffer: 200000
   source_weights: {lichess_dump: 0.6, elite: 0.3, lichess_top: 0.1}
+  allow_variants: false # ingestion only; encoding supports standard chess
+
+ingest:
+  batch_size: 500         # games per commit
+  lichess:
+    perf_types: [blitz, rapid, classical]   # bullet is added when include_bullet is true
+    top_perfs: [blitz, rapid, classical]    # leaderboards to follow
+    top_n: 20                               # players per leaderboard (max 200)
+    top_backfill_games: 500                 # newest games taken from a player on first sight
+    elite_backfill_games: 0                 # 0 = whole history
+  chesscom:
+    backfill_months: 0    # months fetched on an account's first visit, 0 = whole history
+  dump:
+    months: []            # [] = the most recent complete month when run on its own;
+                          # "--source all" only streams months listed here
+    max_games: 50000      # accepted games per month, 0 = no cap
+    max_gb: 0             # compressed GB streamed per month, 0 = no cap
+  http:
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 60         # first wait after HTTP 429, doubling up to backoff_max_s
+    backoff_max_s: 900
+    retry_wait_s: 5       # base wait after 5xx answers or network errors
+    min_interval_s: 0.0   # extra gap between requests
 
 model: {blocks: 10, filters: 128, se: true, se_ratio: 4, player_embed_dim: 32, rating_conditioning: false}
 

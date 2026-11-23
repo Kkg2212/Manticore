@@ -1,0 +1,113 @@
+"""``humannet stats``: what has been ingested so far, and the latest model metrics."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+
+from humannet.ingest.state import StateDB
+from humannet.paths import Paths
+
+
+def format_table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
+    """Plain aligned table; numbers are right-aligned with thousands separators."""
+
+    def cell(value: object) -> str:
+        return f"{value:,}" if isinstance(value, int) else str(value)
+
+    text = [[cell(v) for v in row] for row in rows]
+    widths = [
+        max(len(h), *(len(r[i]) for r in text)) if text else len(h) for i, h in enumerate(headers)
+    ]
+    numeric = [
+        all(isinstance(row[i], int) for row in rows) and bool(rows) for i in range(len(headers))
+    ]
+
+    def line(values: Sequence[str]) -> str:
+        parts = [
+            v.rjust(w) if num else v.ljust(w)
+            for v, w, num in zip(values, widths, numeric, strict=True)
+        ]
+        return "  ".join(parts).rstrip()
+
+    return "\n".join([line(headers), *(line(r) for r in text)])
+
+
+def collect(state: StateDB, recent_months: int = 12) -> str:
+    """The stats report as text."""
+    total, positions = state.query("SELECT COUNT(*), COALESCE(SUM(plies), 0) FROM games")[0]
+    out = [f"games {total:,}   positions {positions:,}"]
+
+    by_source = state.query(
+        "SELECT source, COUNT(*), SUM(plies), MIN(date), MAX(date) FROM games "
+        "GROUP BY source ORDER BY source"
+    )
+    out += [
+        "",
+        "by source",
+        format_table(["source", "games", "positions", "first", "last"], by_source),
+    ]
+
+    players: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for ids, games, plies in state.query(
+        "SELECT player_ids, COUNT(*), SUM(plies) FROM games "
+        "WHERE player_ids != '' GROUP BY player_ids"
+    ):
+        for pid in ids.split(","):
+            players[pid][0] += games
+            players[pid][1] += plies
+    rows = [[pid, g, p] for pid, (g, p) in sorted(players.items())]
+    out += ["", "by elite player", format_table(["player", "games", "positions"], rows)]
+
+    month_rows = state.query(
+        "SELECT substr(date, 1, 7), source, COUNT(*) FROM games GROUP BY 1, 2 ORDER BY 1"
+    )
+    sources = sorted({r[1] for r in month_rows})
+    table: dict[str, Counter[str]] = defaultdict(Counter)
+    for month, source, games in month_rows:
+        table[month][source] += games
+    months = sorted(table)
+    older = months[:-recent_months]
+    rows = []
+    if older:
+        merged: Counter[str] = Counter()
+        for m in older:
+            merged.update(table[m])
+        rows.append([f"<= {older[-1]}", *(merged[s] for s in sources), sum(merged.values())])
+    for m in months[-recent_months:]:
+        rows.append([m, *(table[m][s] for s in sources), sum(table[m].values())])
+    out += ["", "games by month", format_table(["month", *sources, "total"], rows)]
+
+    runs = state.query(
+        "SELECT finished_at, source, added, duplicates, rejected, errors FROM ingest_runs "
+        "ORDER BY id DESC LIMIT 8"
+    )
+    rows = []
+    for finished, source, added, dups, rejected, errors in runs:
+        top = ", ".join(f"{k} {v:,}" for k, v in list(json.loads(rejected).items())[:3])
+        logged = json.loads(errors)
+        error_count = logged["count"] if isinstance(logged, dict) else len(logged)
+        rows.append([finished[:16].replace("T", " "), source, added, dups, error_count, top])
+    out += [
+        "",
+        "recent ingest runs",
+        format_table(["finished", "source", "added", "dups", "errors", "top rejections"], rows),
+    ]
+    return "\n".join(out)
+
+
+def report(paths: Paths) -> str:
+    sections = []
+    if paths.state_db.exists():
+        with StateDB(paths.state_db) as state:
+            sections.append(collect(state))
+    else:
+        sections.append("no ingest state yet (run `humannet ingest`)")
+    if paths.registry.exists():
+        registry = json.loads(paths.registry.read_text(encoding="utf-8"))
+        latest = registry[-1] if registry else None
+        sections.append(f"\nlatest model: {json.dumps(latest, indent=1) if latest else 'none'}")
+    else:
+        sections.append("\nlatest model: none trained yet")
+    return "\n".join(sections)

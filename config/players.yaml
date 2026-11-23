@@ -1,38 +1,54 @@
 # Elite players whose games get their own player embedding.
 #
 # `index` is the numeric id written into shards and fed to the network. Never renumber an
-# existing player; 0 is reserved for generic humans. Accounts stay `verified: false` until
-# their profile has been checked against the platform API, and ingest skips unverified ones.
+# existing player; 0 is reserved for generic humans. Ingest only uses `verified: true`
+# accounts. Re-check online ones with `humannet verify-players` (last run 2026-11-23);
+# `otb` entries are player names as written in over-the-board PGNs (surname + initial match).
 players:
   - player_id: carlsen
     index: 1
     name: Magnus Carlsen
     accounts:
-      - {platform: chesscom, handle: MagnusCarlsen, verified: false}
-      - {platform: lichess, handle: DrNykterstein, verified: false}
-      - {platform: lichess, handle: DrDrunkenstein, verified: false}
+      - {platform: chesscom, handle: MagnusCarlsen, verified: true, note: "archive list is empty; monthly archives still work"}
+      - {platform: otb, handle: "Carlsen, Magnus", verified: true, note: "name in over-the-board PGNs"}
+      - {platform: lichess, handle: DrNykterstein, verified: true, note: "GM, no name on profile; widely documented as his main lichess account"}
+      - {platform: lichess, handle: DrDrunkenstein, verified: true, note: "GM, no name on profile; reported by Slate as his titled-arena alias"}
+      - {platform: lichess, handle: DannyTheDonkey, verified: true, note: "GM, profile real name Magnus Carlsen"}
+      - {platform: lichess, handle: manwithavan, verified: true, note: "GM, no name on profile; community sources only; bullet games only"}
+      - {platform: lichess, handle: DrChampionstein, verified: true, note: "GM, no name on profile; community sources only; bullet games only"}
+      - {platform: lichess, handle: MagnusCarlsen, verified: true, note: "GM title on a handle matching his name; 2 rated games"}
+      - {platform: lichess, handle: DrGrekenstein, verified: false, note: "GM, but nothing found linking it to Carlsen"}
 
   - player_id: nakamura
     index: 2
     name: Hikaru Nakamura
     accounts:
-      - {platform: chesscom, handle: Hikaru, verified: false}
+      - {platform: chesscom, handle: Hikaru, verified: true}
+      - {platform: otb, handle: "Nakamura, Hikaru", verified: true}
 
   - player_id: caruana
     index: 3
     name: Fabiano Caruana
     accounts:
-      - {platform: chesscom, handle: FabianoCaruana, verified: false}
+      - {platform: chesscom, handle: FabianoCaruana, verified: true}
+      - {platform: otb, handle: "Caruana, Fabiano", verified: true}
 
   - player_id: praggnanandhaa
     index: 4
     name: R Praggnanandhaa
     accounts:
-      - {platform: chesscom, handle: rpragchess, verified: false}
+      - {platform: chesscom, handle: rpragchess, verified: true}
+      - {platform: otb, handle: "Praggnanandhaa, R", verified: true}
 
   - player_id: firouzja
     index: 5
     name: Alireza Firouzja
     accounts:
-      - {platform: chesscom, handle: Firouzja2003, verified: false}
-      - {platform: lichess, handle: alireza2003, verified: false}
+      - {platform: chesscom, handle: Firouzja2003, verified: true}
+      - {platform: otb, handle: "Firouzja, Alireza", verified: true}
+      - {platform: lichess, handle: alireza2003, verified: true, note: "GM, profile real name Alireza Firouzja"}
+
+# Checked on 2026-11-23 and dropped:
+#   lichess Hikaru, FabianoCaruana, Firouzja2003: accounts closed
+#   lichess rpragchess, MagzyBogues: no title
+#   lichess RPraggnanandhaa: closed for a terms-of-service violation (likely impersonation)

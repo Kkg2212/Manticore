@@ -3,8 +3,8 @@
 A chess policy/value network trained only on human games, with MCTS search and a UCI
 front-end. Stockfish (in `bench/`) is used purely as a benchmark opponent, never for labels.
 
-Work in progress: phases 1 (setup) and 2 (encoding) are done. Full documentation comes in
-phase 7.
+Work in progress: phases 1 (setup), 2 (encoding) and 3 (ingest) are done. Full
+documentation comes in phase 7.
 
 ## Setup
 
@@ -21,7 +21,21 @@ uv run pytest -q                 # tests; live-network tests need --network
 uv run ruff check
 uv run humannet config           # print the effective config
 uv run humannet config --set train.batch_size=256 --config my.yaml
+uv run humannet verify-players   # check the elite accounts in config/players.yaml
+uv run humannet ingest           # chess.com + lichess elite + lichess top players
+uv run humannet ingest --source lichess_dump --months 2026-10 --max-gb 1.5
+uv run humannet ingest --source local   # every PGN dropped into data/import/
+uv run humannet stats            # games and positions per source, player and month
 ```
+
+PGNs you download yourself (e.g. over-the-board collections) go in `data/import/`, one file
+per player named after its `player_id` (`carlsen.pgn`). Players listed in
+`config/players.yaml` (with an `otb` name such as `"Carlsen, Magnus"`) get a style
+embedding; anyone else still trains the general model.
+
+Ingest is incremental and idempotent: per-source cursors live in `data/state.sqlite`, and a
+game seen from two sources is stored once. The monthly lichess dump only runs when asked
+for (or when its months are listed under `ingest.dump.months`), since each month is ~30 GB.
 
 All tunables live in `config/default.yaml`. Every command takes `--config PATH` (extra YAML
 merged on top) and `--set section.key=value`. Elite players and their accounts are in

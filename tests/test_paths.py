@@ -45,6 +45,9 @@ def test_fixed_locations_stay_under_root(tmp_path: Path) -> None:
         "bench",
         "stockfish_js",
         "stockfish_wasm",
+        "imports",
+        "http_cache",
+        "logs",
     ):
         assert getattr(p, name).is_relative_to(tmp_path), name
 

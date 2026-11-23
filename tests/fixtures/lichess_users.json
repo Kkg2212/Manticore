@@ -1,0 +1,340 @@
+[
+ {
+  "id": "drnykterstein",
+  "username": "DrNykterstein",
+  "perfs": {
+   "ultraBullet": {
+    "games": 92,
+    "rating": 2406,
+    "rd": 239,
+    "prog": -7,
+    "prov": true
+   },
+   "bullet": {
+    "games": 9585,
+    "rating": 3263,
+    "rd": 92,
+    "prog": 23
+   },
+   "blitz": {
+    "games": 609,
+    "rating": 3194,
+    "rd": 154,
+    "prog": 70,
+    "prov": true
+   },
+   "rapid": {
+    "games": 0,
+    "rating": 2500,
+    "rd": 150,
+    "prog": 0,
+    "prov": true
+   },
+   "classical": {
+    "games": 0,
+    "rating": 2500,
+    "rd": 150,
+    "prog": 0,
+    "prov": true
+   },
+   "correspondence": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "chess960": {
+    "games": 129,
+    "rating": 2541,
+    "rd": 197,
+    "prog": -26,
+    "prov": true
+   },
+   "atomic": {
+    "games": 25,
+    "rating": 2160,
+    "rd": 266,
+    "prog": 85,
+    "prov": true
+   }
+  },
+  "title": "GM",
+  "flair": "people.santa-claus-light-skin-tone",
+  "patron": true,
+  "patronColor": 10,
+  "createdAt": 1544100290814,
+  "profile": {},
+  "seenAt": 1794704009472,
+  "playTime": {
+   "total": 1170459,
+   "tv": 665594
+  }
+ },
+ {
+  "id": "drdrunkenstein",
+  "username": "DrDrunkenstein",
+  "perfs": {
+   "bullet": {
+    "games": 958,
+    "rating": 2876,
+    "rd": 269,
+    "prog": -52,
+    "prov": true
+   },
+   "blitz": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "rapid": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "classical": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "correspondence": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "atomic": {
+    "games": 5,
+    "rating": 1673,
+    "rd": 402,
+    "prog": 0,
+    "prov": true
+   }
+  },
+  "title": "GM",
+  "patron": true,
+  "patronColor": 10,
+  "createdAt": 1516293728349,
+  "seenAt": 1611359511466,
+  "playTime": {
+   "total": 81660,
+   "tv": 44238
+  }
+ },
+ {
+  "id": "alireza2003",
+  "username": "alireza2003",
+  "perfs": {
+   "ultraBullet": {
+    "games": 1012,
+    "rating": 2549,
+    "rd": 176,
+    "prog": -2,
+    "prov": true
+   },
+   "bullet": {
+    "games": 9199,
+    "rating": 3168,
+    "rd": 62,
+    "prog": 10
+   },
+   "blitz": {
+    "games": 530,
+    "rating": 2906,
+    "rd": 124,
+    "prog": -3,
+    "prov": true
+   },
+   "rapid": {
+    "games": 3,
+    "rating": 1427,
+    "rd": 288,
+    "prog": 0,
+    "prov": true
+   },
+   "classical": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "correspondence": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "chess960": {
+    "games": 82,
+    "rating": 2491,
+    "rd": 161,
+    "prog": 31,
+    "prov": true
+   },
+   "kingOfTheHill": {
+    "games": 14,
+    "rating": 2049,
+    "rd": 272,
+    "prog": 30,
+    "prov": true
+   },
+   "crazyhouse": {
+    "games": 1,
+    "rating": 1662,
+    "rd": 395,
+    "prog": 0,
+    "prov": true
+   },
+   "puzzle": {
+    "games": 1031,
+    "rating": 2413,
+    "rd": 64,
+    "prog": 0
+   },
+   "storm": {
+    "runs": 242,
+    "score": 109
+   }
+  },
+  "title": "GM",
+  "createdAt": 1516305452769,
+  "profile": {
+   "flag": "FR",
+   "bio": "Instagram.com/AlirezaFirouzja\r\nTwitter.com/AlirezaFirouzja\r\nhttps://www.twitch.tv/alirezafirouzja",
+   "realName": "Alireza Firouzja",
+   "fideRating": 2778,
+   "links": "Instagram.com/AlirezaFirouzja\r\nTwitter.com/AlirezaFirouzja\r\nhttps://www.twitch.tv/alirezafirouzja"
+  },
+  "seenAt": 1795435092609,
+  "playTime": {
+   "total": 950097,
+   "tv": 431910
+  }
+ },
+ {
+  "id": "hikaru",
+  "username": "Hikaru",
+  "disabled": true
+ },
+ {
+  "id": "fabianocaruana",
+  "username": "FabianoCaruana",
+  "disabled": true
+ },
+ {
+  "id": "rpragchess",
+  "username": "rpragchess",
+  "perfs": {
+   "bullet": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "blitz": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "rapid": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "classical": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "correspondence": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   }
+  },
+  "createdAt": 1522418417749,
+  "seenAt": 1522479965681,
+  "playTime": {
+   "total": 0,
+   "tv": 0
+  }
+ },
+ {
+  "id": "firouzja2003",
+  "username": "Firouzja2003",
+  "disabled": true
+ },
+ {
+  "id": "magnuscarlsen",
+  "username": "MagnusCarlsen",
+  "perfs": {
+   "bullet": {
+    "games": 0,
+    "rating": 2800,
+    "rd": 150,
+    "prog": 0,
+    "prov": true
+   },
+   "blitz": {
+    "games": 0,
+    "rating": 2800,
+    "rd": 150,
+    "prog": 0,
+    "prov": true
+   },
+   "rapid": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "classical": {
+    "games": 0,
+    "rating": 2800,
+    "rd": 150,
+    "prog": 0,
+    "prov": true
+   },
+   "correspondence": {
+    "games": 0,
+    "rating": 1500,
+    "rd": 500,
+    "prog": 0,
+    "prov": true
+   },
+   "atomic": {
+    "games": 2,
+    "rating": 1984,
+    "rd": 329,
+    "prog": 0,
+    "prov": true
+   }
+  },
+  "title": "GM",
+  "createdAt": 1508973801898,
+  "seenAt": 1656014745512,
+  "playTime": {
+   "total": 500,
+   "tv": 0
+  }
+ }
+]

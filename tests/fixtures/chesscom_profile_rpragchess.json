@@ -1,0 +1,19 @@
+{
+ "avatar": "https://images.chesscomfiles.com/uploads/v1/user/28692936.02da0bac.200x200o.d0b1b8f66ac2.jpg",
+ "player_id": 28692936,
+ "@id": "https://api.chess.com/pub/player/rpragchess",
+ "url": "https://www.chess.com/member/rpragchess",
+ "name": "Praggnanandhaa Rameshbabu",
+ "username": "rpragchess",
+ "title": "GM",
+ "followers": 15586,
+ "country": "https://api.chess.com/pub/country/IN",
+ "location": "CHENNAI",
+ "last_online": 1795437439,
+ "joined": 1466301035,
+ "status": "premium",
+ "is_streamer": false,
+ "verified": false,
+ "league": "Champion",
+ "streaming_platforms": []
+}

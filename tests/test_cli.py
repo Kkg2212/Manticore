@@ -8,7 +8,21 @@ import sys
 import pytest
 import yaml
 
-from humannet.cli import main
+from humannet.cli import build_parser, main
+
+
+def test_ingest_arguments() -> None:
+    args = build_parser().parse_args(
+        ["ingest", "--source", "lichess_dump", "--months", "2026-09", "2026-10", "--max-games", "9"]
+    )
+    assert (args.source, args.months, args.max_games) == ("lichess_dump", ["2026-09", "2026-10"], 9)
+    assert build_parser().parse_args(["ingest"]).source == "all"
+    local = build_parser().parse_args(["ingest", "--source", "local", "--file", "x.pgn"])
+    assert (local.file.name, local.player) == ("x.pgn", None)
+    assert build_parser().parse_args(["ingest", "--max-gb", "1.5"]).max_gb == 1.5
+    for bad in (["ingest", "--months", "2026-13"], ["ingest", "--source", "twitter"]):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(bad)
 
 
 def test_config_command_prints_effective_yaml(capsys: pytest.CaptureFixture[str]) -> None:
