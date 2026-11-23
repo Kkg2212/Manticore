@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS games (
     added_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS games_by_source_date ON games (source, date);
+CREATE TABLE IF NOT EXISTS game_keys (
+    key BLOB NOT NULL,
+    hash BLOB NOT NULL,
+    PRIMARY KEY (key, hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS game_keys_by_hash ON game_keys (hash);
 CREATE TABLE IF NOT EXISTS http_cache (
     url TEXT PRIMARY KEY,
     etag TEXT,
@@ -91,8 +97,29 @@ class StateDB:
         self.conn = sqlite3.connect(path)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        self._migrate_keys()
         self.conn.executescript(SCHEMA)
         self._depth = 0
+
+    def _migrate_keys(self) -> None:
+        """Older databases kept dedup keys as hex text in a rowid table; convert in place."""
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE name = 'game_keys'").fetchone()
+        if row is None or "WITHOUT ROWID" in row[0]:
+            return
+        self.conn.executescript(
+            """
+            BEGIN;
+            CREATE TABLE game_keys_new (
+                key BLOB NOT NULL, hash BLOB NOT NULL, PRIMARY KEY (key, hash)
+            ) WITHOUT ROWID;
+            INSERT OR IGNORE INTO game_keys_new SELECT unhex(key), unhex(hash) FROM game_keys;
+            DROP TABLE game_keys;
+            ALTER TABLE game_keys_new RENAME TO game_keys;
+            COMMIT;
+            """
+        )
+        self.conn.commit()
+        self.conn.execute("VACUUM")
 
     def close(self) -> None:
         self.conn.close()
@@ -147,6 +174,56 @@ class StateDB:
                 "INSERT OR IGNORE INTO games VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (astuple(row) for row in rows),
             )
+        return cur.rowcount
+
+    def has_key(self, key: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM game_keys WHERE key = ?", (bytes.fromhex(key),)
+        ).fetchone()
+        return row is not None
+
+    def insert_keys(self, pairs: Iterable[tuple[str, str]]) -> None:
+        """Record cross-source dedup keys as (key, game hash), both hex SHA-1 digests."""
+        rows = ((bytes.fromhex(key), bytes.fromhex(h)) for key, h in pairs)
+        with self.transaction():
+            self.conn.executemany("INSERT OR IGNORE INTO game_keys VALUES (?, ?)", rows)
+
+    def keyless_games(self) -> set[str]:
+        """Hashes of stored games that have no dedup key yet."""
+        rows = self.conn.execute(
+            "SELECT hash FROM games g WHERE NOT EXISTS "
+            "(SELECT 1 FROM game_keys k WHERE k.hash = unhex(g.hash))"
+        )
+        return {h for (h,) in rows}
+
+    def duplicate_groups(self) -> list[set[str]]:
+        """Sets of stored games that share a dedup key (directly or through each other)."""
+        parent: dict[str, str] = {}
+
+        def find(h: str) -> str:
+            while parent.setdefault(h, h) != h:
+                parent[h] = parent[parent[h]]
+                h = parent[h]
+            return h
+
+        rows = self.conn.execute(
+            "SELECT GROUP_CONCAT(lower(hex(hash))) FROM game_keys GROUP BY key HAVING COUNT(*) > 1"
+        )
+        for (joined,) in rows:
+            first, *rest = joined.split(",")
+            for other in rest:
+                parent[find(other)] = find(first)
+        groups: dict[str, set[str]] = {}
+        for h in parent:
+            groups.setdefault(find(h), set()).add(h)
+        return [g for g in groups.values() if len(g) > 1]
+
+    def delete_games(self, hashes: Iterable[str]) -> int:
+        """Remove games and their dedup keys from the index; returns how many were removed."""
+        rows = [(h,) for h in hashes]
+        with self.transaction():
+            self.conn.executemany("DELETE FROM game_keys WHERE hash = unhex(?)", rows)
+            cur = self.conn.executemany("DELETE FROM games WHERE hash = ?", rows)
         return cur.rowcount
 
     def count_games(self, source: str | None = None) -> int:

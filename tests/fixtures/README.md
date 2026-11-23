@@ -15,8 +15,8 @@ public API.
   check that the engine `analysis` fields never reach storage.
 - `lichess_top10_blitz.json`: `GET /api/player/top/10/blitz`.
 - `lichess_users.json`: `POST /api/users` for the candidate elite handles (some closed).
-- `lichess_dump_sample.pgn`: 27 games cut from the start of the 2026-10 standard dump:
-  12 below the rating floor, 12 that pass every filter (4 of them with `%eval` comments)
-  and 3 high-rated bullet games.
+- `lichess_dump_sample.pgn`: 30 games cut from the start of the 2026-10 standard dump:
+  12 below the rating floor, 12 human games that pass every filter (4 of them with `%eval`
+  comments), 3 high-rated bullet games and 3 games between lichess BOT accounts.
 - `chesscom_profile_rpragchess.json`, `chesscom_archives_rpragchess.json` (last 3 archive
   URLs) and `chesscom_archive_rpragchess_2026_10.json` (first 8 games of the month).

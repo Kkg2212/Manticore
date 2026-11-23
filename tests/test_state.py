@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections import Counter
 from pathlib import Path
 
@@ -56,3 +57,26 @@ def test_leaderboard_and_run_log(tmp_path: Path) -> None:
         state.record_run("lichess_dump", "t0", 5, 1, Counter({"min_elo": 9, "base_time": 2}), [])
         (rejected,) = state.query("SELECT rejected FROM ingest_runs")[0]
         assert json.loads(rejected) == {"min_elo": 9, "base_time": 2}
+
+
+def test_old_text_keys_are_converted_in_place(tmp_path: Path) -> None:
+    path = tmp_path / "s.sqlite"
+    with StateDB(path) as state:
+        state.insert_games([row("ab" * 20)])
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "DROP TABLE game_keys; "
+        "CREATE TABLE game_keys (key TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (key, hash));"
+    )
+    conn.execute("INSERT INTO game_keys VALUES (?, ?)", ("cd" * 20, "ab" * 20))
+    conn.commit()
+    conn.close()
+    with StateDB(path) as state:
+        (sql,) = state.query("SELECT sql FROM sqlite_master WHERE name = 'game_keys'")[0]
+        assert "WITHOUT ROWID" in sql
+        assert state.has_key("cd" * 20) and not state.has_key("ef" * 20)
+        assert state.keyless_games() == set()
+        state.insert_keys([("ef" * 20, "ab" * 20), ("ef" * 20, "12" * 20)])
+        assert state.duplicate_groups() == [{"ab" * 20, "12" * 20}]
+        assert state.delete_games(["ab" * 20]) == 1
+        assert not state.has_key("cd" * 20)

@@ -62,8 +62,13 @@ CASES = [
     ({"white": "?"}, "unknown_player"),
     ({"black": ""}, "unknown_player"),
     ({"white": "Same", "black": "same"}, "unknown_player"),
+    ({"headers": {"BlackTitle": "BOT"}}, "engine"),
+    ({"platform": "otb", "white": "Stockfish 16"}, "engine"),
+    ({"platform": "otb", "black": "Deep Blue"}, "engine"),
+    ({"base_seconds": None, "speed": "correspondence"}, "correspondence"),
+    ({"platform": "online", "base_seconds": None, "speed": None}, "unknown_speed"),
     ({"base_seconds": 120, "increment": 1, "speed": "bullet"}, "base_time"),
-    ({"base_seconds": None, "speed": "correspondence"}, "base_time"),
+    ({"base_seconds": None, "speed": None}, "base_time"),
     ({"speed": "bullet"}, "bullet"),
     ({"moves": MOVES.moves[:19]}, "too_short"),
     ({"moves": None}, "too_short"),
@@ -85,6 +90,30 @@ def test_every_filter_is_exercised() -> None:
     names = {name for name, _ in HEADER_FILTERS + MOVE_FILTERS}
     assert len(names) == len(HEADER_FILTERS) + len(MOVE_FILTERS)
     assert {reason for _, reason in CASES} | {"min_elo"} == names
+
+
+def test_online_handles_that_sound_like_engines_are_people() -> None:
+    assert first_rejection(good_game(white="Stockfish_TR"), DEFAULT) is None
+    assert first_rejection(good_game(platform="chesscom", black="Komodo_Dragaon"), DEFAULT) is None
+    assert first_rejection(good_game(platform="online", white="Deepblue_Sa"), DEFAULT) is None
+
+
+def test_humans_named_like_engines_are_kept() -> None:
+    assert first_rejection(good_game(white="Rybka, Simon"), DEFAULT) is None
+    assert first_rejection(good_game(black="Bolliger, Fritz"), DEFAULT) is None
+    with_fide = good_game(platform="otb", white="Fritz", headers={"WhiteFideId": "123456"})
+    assert first_rejection(with_fide, DEFAULT) is None
+    titled = good_game(platform="otb", white="Junior", headers={"WhiteTitle": "GM"})
+    assert first_rejection(titled, DEFAULT) is None
+
+
+def test_unknown_speed_is_fine_over_the_board() -> None:
+    otb = good_game(platform="otb", base_seconds=None, speed=None)
+    assert first_rejection(otb, FilterSettings(require_time_control=False)) is None
+    online = good_game(platform="online", base_seconds=None, speed=None)
+    assert first_rejection(online, FilterSettings(require_time_control=False)) == "unknown_speed"
+    labelled = good_game(platform="online", base_seconds=None, speed="blitz")
+    assert first_rejection(labelled, FilterSettings(require_time_control=False)) is None
 
 
 def test_min_elo_applies_only_when_set() -> None:

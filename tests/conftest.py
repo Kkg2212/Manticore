@@ -30,6 +30,12 @@ PROMOTION_FEN = "8/PPPP4/7k/8/8/K7/4pppp/8 w - - 0 1"
 
 PLAYERS_YAML = """
 players:
+  - player_id: carlsen
+    index: 1
+    name: Magnus Carlsen
+    accounts:
+      - {platform: otb, handle: "Carlsen, Magnus", verified: true}
+      - {platform: fide, handle: "1503014", verified: true}
   - player_id: praggnanandhaa
     index: 4
     name: R Praggnanandhaa

@@ -50,16 +50,22 @@ class IngestGame:
     clocks: list[float | None] | None = None
     headers: dict[str, str] = field(default_factory=dict)
     player_ids: tuple[str, ...] = ()
+    # Moves as UCI strings, used instead of ``moves`` when games cross process boundaries.
+    uci_moves: list[str] | None = None
 
     @property
     def plies(self) -> int | None:
-        return None if self.moves is None else len(self.moves)
+        if self.moves is not None:
+            return len(self.moves)
+        return None if self.uci_moves is None else len(self.uci_moves)
 
     @property
     def month(self) -> str:
         return self.date[:7]
 
     def uci(self) -> list[str]:
+        if self.uci_moves is not None:
+            return self.uci_moves
         if self.moves is None:
             raise ValueError("game has no parsed moves")
         return [m.uci() for m in self.moves]

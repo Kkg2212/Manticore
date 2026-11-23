@@ -120,3 +120,112 @@ def test_whole_import_folder_is_taken_by_file_name(project: Paths) -> None:
 def test_empty_import_folder_is_fine(project: Paths) -> None:
     (summary,) = run_ingest(load_config(), project, "local")
     assert summary.added == 0 and not summary.errors
+
+
+def lumbra(event: str, site: str, white: str, black: str, **tags: str) -> str:
+    """One game in Lumbra's Gigabase style."""
+    head = {
+        "Event": event,
+        "Site": site,
+        "Date": "2024.05.06",
+        "Round": "1",
+        "White": white,
+        "Black": black,
+        "Result": "1-0",
+        "WhiteElo": "2500",
+        "BlackElo": "2450",
+        **tags,
+    }
+    headers = "\n".join(f'[{k} "{v}"]' for k, v in head.items())
+    return f"{headers}\n\n{MOVES_30} 1-0\n\n"
+
+
+GIGABASE = "".join(
+    [
+        lumbra("Wijk aan Zee", "Wijk aan Zee NED", "Alpha, Anna", "Beta, Bob"),
+        lumbra("ICCF WC", "ICCF", "Gamma, G", "Delta, D", Mode="Correspondence"),
+        lumbra("LSS Open", "LSS", "Eps, E", "Zeta, Z"),
+        lumbra(
+            "Bullet Arena", "Lichess", "SomeBot", "Human1", TimeControl="180+0", WhiteTitle="BOT"
+        ),
+        lumbra("Titled Event", "chess.com INT", "Eta, E", "Theta, T"),
+        lumbra("Hourly", "Lichess", "Iota, I", "Kappa, K", TimeControl="60+0"),
+        lumbra("Blitz", "Lichess", "Lambda, L", "Mu, M", TimeControl="Blitz"),
+        lumbra("Open", "Berlin GER", "Nu, N", "Xi, X", WhiteElo="2300"),
+        lumbra(
+            "Simul",
+            "Oslo NOR",
+            "Carlsen, Magnus",
+            "Omicron, O",
+            WhiteFideId="1503014",
+            WhiteElo="2830",
+            BlackElo="1900",
+        ),
+        lumbra("Man vs machine", "New York USA", "Deep Junior", "Pi, P", WhiteElo="2700"),
+    ]
+)
+GIGABASE_REJECTED = {
+    "correspondence": 2,
+    "engine": 2,
+    "unknown_speed": 1,
+    "base_time": 1,
+    "min_elo": 1,
+}
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_gigabase_rules(project: Paths, tmp_path: Path, workers: int) -> None:
+    path = tmp_path / "LumbrasGigabase_OTB_Complete.pgn"
+    path.write_text(GIGABASE)
+    cfg = load_config(overrides=[f"ingest.local.workers={workers}"])
+    (summary,) = run_ingest(cfg, project, "local", files=[(path, "lumbras_otb")])
+    assert summary.rejected == GIGABASE_REJECTED and not summary.errors
+    assert summary.added == 3
+    with StateDB(project.state_db) as state:
+        rows = sorted(state.query("SELECT white, player_ids FROM games"))
+    assert rows == [("Alpha, Anna", ""), ("Carlsen, Magnus", "carlsen"), ("Lambda, L", "")]
+
+
+def test_online_file_needs_a_known_speed(project: Paths, tmp_path: Path) -> None:
+    path = tmp_path / "LumbrasGigabase_Online_Complete.pgn"
+    path.write_text(lumbra("Some event", "Unknown", "Alpha, Anna", "Beta, Bob"))
+    (summary,) = run_ingest(load_config(), project, "local", files=[(path, "lumbras_online")])
+    assert summary.rejected == {"unknown_speed": 1}
+
+
+def test_same_game_spelled_differently_is_stored_once(project: Paths, tmp_path: Path) -> None:
+    first, second = tmp_path / "a.pgn", tmp_path / "b.pgn"
+    first.write_text(OTB)
+    second.write_text(
+        OTB.replace("Carlsen,Magnus", "Carlsen, Magnus").replace("Edvardsen,R", "Edvardsen, Robert")
+    )
+    cfg = load_config()
+    run_ingest(cfg, project, "local", files=[(first, "carlsen")])
+    (summary,) = run_ingest(cfg, project, "local", files=[(second, "carlsen")])
+    assert summary.added == 0 and summary.duplicates == 1
+
+
+def test_long_games_match_across_handles_and_names(
+    project: Paths, tmp_path: Path, real_games: list
+) -> None:
+    game = next(g for g in real_games if len(list(g.mainline_moves())) >= 60)
+    board = game.board()
+    sans = []
+    for move in game.mainline_moves():
+        sans.append(board.san(move))
+        board.push(move)
+    movetext = " ".join(sans)
+
+    def one(white: str, black: str) -> str:
+        return (
+            f'[Event "Blitz"]\n[Site "Lichess"]\n[Date "2024.05.06"]\n[White "{white}"]\n'
+            f'[Black "{black}"]\n[Result "1-0"]\n[WhiteElo "2600"]\n[BlackElo "2600"]\n'
+            f'[TimeControl "180+0"]\n\n{movetext} 1-0\n\n'
+        )
+
+    (tmp_path / "handles.pgn").write_text(one("SomeHandle", "OtherHandle"))
+    (tmp_path / "names.pgn").write_text(one("Surname, Real", "Other, Real"))
+    cfg = load_config()
+    run_ingest(cfg, project, "local", files=[(tmp_path / "handles.pgn", "x")])
+    (summary,) = run_ingest(cfg, project, "local", files=[(tmp_path / "names.pgn", "x")])
+    assert summary.duplicates == 1 and summary.added == 0

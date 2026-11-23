@@ -15,6 +15,7 @@ import chess
 
 from humannet.config import Config
 from humannet.ingest.game import RESULTS, IngestGame, classify_speed
+from humannet.known_engines import looks_like_engine
 
 CLEAN_TERMINATIONS = frozenset({"normal", "time forfeit"})
 UNKNOWN_NAMES = frozenset({"", "?", "-", "anonymous", "unknown", "nn"})
@@ -74,6 +75,36 @@ def has_clean_termination(game: IngestGame, s: FilterSettings) -> bool:
     return game.termination in CLEAN_TERMINATIONS
 
 
+def is_human(game: IngestGame, s: FilterSettings) -> bool:
+    """No BOT accounts; over the board, no engine-named player without a FIDE id or title.
+
+    Online, names are free-form handles (an engine-sounding handle is still a person) and
+    engines must use BOT accounts, so only the title counts there.
+    """
+    for side, name in (("White", game.white), ("Black", game.black)):
+        title = game.headers.get(f"{side}Title", "").strip().upper()
+        if title == "BOT":
+            return False
+        if (
+            game.platform == "otb"
+            and not title
+            and not game.headers.get(f"{side}FideId")
+            and looks_like_engine(name)
+        ):
+            return False
+    return True
+
+
+def not_correspondence(game: IngestGame, s: FilterSettings) -> bool:
+    """Correspondence and daily chess allow (or can't rule out) engine help."""
+    return game.speed != "correspondence"
+
+
+def has_known_speed(game: IngestGame, s: FilterSettings) -> bool:
+    """Online games must say how fast they were, so bullet can't slip in unlabelled."""
+    return game.platform != "online" or game.speed is not None
+
+
 def has_known_players(game: IngestGame, s: FilterSettings) -> bool:
     white, black = game.white.strip().lower(), game.black.strip().lower()
     return white not in UNKNOWN_NAMES and black not in UNKNOWN_NAMES and white != black
@@ -103,6 +134,9 @@ HEADER_FILTERS: tuple[tuple[str, Filter], ...] = (
     ("unfinished", is_finished),
     ("termination", has_clean_termination),
     ("unknown_player", has_known_players),
+    ("engine", is_human),
+    ("correspondence", not_correspondence),
+    ("unknown_speed", has_known_speed),
     ("base_time", has_min_base_time),
     ("bullet", is_not_bullet),
 )

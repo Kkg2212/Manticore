@@ -101,6 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
     sub.add_parser("stats", parents=[common], help="games and positions per source/player/month")
+    sub.add_parser(
+        "maintain",
+        parents=[common],
+        help="re-check stored games (human-only rules), drop orphans, build dedup keys",
+    )
     return parser
 
 
@@ -182,6 +187,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         from humannet.stats import report
 
         print(report(paths))
+    elif args.command == "maintain":
+        from humannet.ingest.maintenance import maintain
+        from humannet.ingest.session import PlayerIndex
+        from humannet.ingest.state import StateDB
+
+        _setup_logging(paths)
+        paths.ensure_dirs()
+        with StateDB(paths.state_db) as state:
+            result = maintain(paths, state, PlayerIndex(load_players(paths=paths)))
+        print(result.describe())
     return 0
 
 

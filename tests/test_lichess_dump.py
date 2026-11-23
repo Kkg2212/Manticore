@@ -130,7 +130,7 @@ def test_month_is_filtered_and_stored_clean(project: Paths, fake_web: FakeWeb) -
         summary = session.finish()
         assert cursor.complete and cursor.scanned == len(SAMPLE_GAMES)
         assert summary.added == cursor.accepted == ACCEPTED
-        assert summary.rejected == {"min_elo": 12, "base_time": 3}
+        assert summary.rejected == {"min_elo": 12, "base_time": 3, "engine": 3}
         assert state.count_games("lichess_dump") == ACCEPTED
     raw = (project.raw / "lichess_dump" / "all" / "2026-10.pgn").read_text()
     assert "%eval" in SAMPLE and "%eval" not in raw

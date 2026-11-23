@@ -29,6 +29,9 @@ ingest:
                           # "--source all" only streams months listed here
     max_games: 50000      # accepted games per month, 0 = no cap
     max_gb: 0             # compressed GB streamed per month, 0 = no cap
+  local:                  # PGN files from data/import
+    min_elo: 2400         # both players; games with an elite player are exempt
+    workers: 0            # processes for move parsing, 0 = auto
   http:
     timeout_s: 60
     max_retries: 5

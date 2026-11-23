@@ -24,6 +24,8 @@ HEADER_ORDER = (
     "BlackElo",
     "WhiteTitle",
     "BlackTitle",
+    "WhiteFideId",
+    "BlackFideId",
     "Variant",
     "TimeControl",
     "Termination",

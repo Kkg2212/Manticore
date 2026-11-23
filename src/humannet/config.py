@@ -109,6 +109,12 @@ class DumpIngestConfig:
 
 
 @dataclass
+class LocalIngestConfig:
+    min_elo: int = _bounded(2400, ge=0)
+    workers: int = _bounded(0, ge=0)
+
+
+@dataclass
 class HttpConfig:
     timeout_s: float = _bounded(60.0, gt=0)
     max_retries: int = _bounded(5, ge=0)
@@ -124,6 +130,7 @@ class IngestConfig:
     lichess: LichessIngestConfig = field(default_factory=LichessIngestConfig)
     chesscom: ChesscomIngestConfig = field(default_factory=ChesscomIngestConfig)
     dump: DumpIngestConfig = field(default_factory=DumpIngestConfig)
+    local: LocalIngestConfig = field(default_factory=LocalIngestConfig)
     http: HttpConfig = field(default_factory=HttpConfig)
 
 
@@ -520,7 +527,7 @@ _PLAYER_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 class Account:
     """One platform account. Stays unverified until its profile has been checked."""
 
-    platform: Literal["lichess", "chesscom", "otb"]
+    platform: Literal["lichess", "chesscom", "otb", "fide"]
     handle: str
     verified: bool = False
     note: str = ""

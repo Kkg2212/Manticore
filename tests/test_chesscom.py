@@ -92,7 +92,7 @@ def test_accuracies_are_never_stored() -> None:
     "change, reason",
     [
         ({"time_class": "bullet", "time_control": "60"}, "base_time"),
-        ({"time_class": "daily", "time_control": "1/259200"}, "base_time"),
+        ({"time_class": "daily", "time_control": "1/259200"}, "correspondence"),
         ({"rules": "chess960"}, "variant"),
         ({"rated": False}, "unrated"),
     ],

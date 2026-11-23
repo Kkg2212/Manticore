@@ -129,13 +129,18 @@ def _run_local(
     known = {p.player_id for p in players}
     for path, partition in files:
         if partition not in known:
-            log.warning(
-                "%s: %r is not a player_id in players.yaml, so its games train the general "
-                "model only (style embeddings come from the names listed there)",
+            log.info(
+                "%s goes into folder %r, which is not a player_id; elite players inside are "
+                "still recognised by FIDE id or by the names in players.yaml",
                 path.name,
                 partition,
             )
-    settings = replace(FilterSettings.from_config(cfg), require_time_control=False)
+    local = cfg.ingest.local
+    settings = replace(
+        FilterSettings.from_config(cfg, min_elo=local.min_elo or None),
+        require_time_control=False,
+    )
+    workers = local.workers or local_pgn.default_workers()
     with StateDB(paths.state_db) as state:
         session = IngestSession(
             local_pgn.SOURCE,
@@ -146,5 +151,5 @@ def _run_local(
             cfg.ingest.batch_size,
         )
         for path, partition in files:
-            local_pgn.ingest_file(session, path, partition)
+            local_pgn.ingest_file(session, path, partition, players, workers=workers)
         return [session.finish()]

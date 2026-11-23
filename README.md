@@ -26,12 +26,20 @@ uv run humannet ingest           # chess.com + lichess elite + lichess top playe
 uv run humannet ingest --source lichess_dump --months 2026-10 --max-gb 1.5
 uv run humannet ingest --source local   # every PGN dropped into data/import/
 uv run humannet stats            # games and positions per source, player and month
+uv run humannet maintain         # re-check stored games, drop duplicates/orphans
 ```
 
 PGNs you download yourself (e.g. over-the-board collections) go in `data/import/`, one file
 per player named after its `player_id` (`carlsen.pgn`). Players listed in
-`config/players.yaml` (with an `otb` name such as `"Carlsen, Magnus"`) get a style
-embedding; anyone else still trains the general model.
+`config/players.yaml` (by FIDE id, or an `otb` name such as `"Carlsen, Magnus"`) get a style
+embedding; anyone else still trains the general model. Big databases are screened to
+games where both players are rated 2400+ (`ingest.local.min_elo`); games with an elite
+player are kept regardless.
+
+Human-only rules apply to every source: games against lichess BOT accounts, engine-named
+"players" in over-the-board files, and correspondence/daily games (engines are allowed or
+can't be ruled out there) are never stored. The same game arriving from two sources under
+different name spellings is stored once, keeping the copy with the best metadata.
 
 Ingest is incremental and idempotent: per-source cursors live in `data/state.sqlite`, and a
 game seen from two sources is stored once. The monthly lichess dump only runs when asked
