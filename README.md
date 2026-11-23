@@ -3,7 +3,8 @@
 A chess policy/value network trained only on human games, with MCTS search and a UCI
 front-end. Stockfish (in `bench/`) is used purely as a benchmark opponent, never for labels.
 
-Work in progress: phase 1 (setup) is done. Full documentation comes in phase 7.
+Work in progress: phases 1 (setup) and 2 (encoding) are done. Full documentation comes in
+phase 7.
 
 ## Setup
 
