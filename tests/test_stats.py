@@ -50,3 +50,31 @@ def test_error_counts_are_not_truncated(project: Paths) -> None:
         state.record_run("chesscom", "t0", 0, 0, Counter(), [f"bad game {i}" for i in range(120)])
     line = next(row for row in report(project).splitlines() if "chesscom" in row)
     assert "120" in line.split()
+
+
+def test_report_shows_shards_and_the_latest_run(project: Paths) -> None:
+    import json
+
+    from prep_helpers import build_corpus, prep_corpus
+
+    assert "shards: none yet" in report(project)
+    build_corpus(project)
+    prep_corpus(project)
+    run = project.runs / "pretrain-x"
+    run.mkdir(parents=True)
+    rows = [
+        {"kind": "train", "step": 100, "positions_per_s": 3000.0},
+        {
+            "kind": "val",
+            "step": 100,
+            "top1": 0.31,
+            "top3": 0.55,
+            "by_source": {"elite": {"top1": 0.3, "positions": 50}},
+        },
+    ]
+    (run / "metrics.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    text = report(project)
+    assert "shards (positions)" in text
+    assert "lichess_top" in text.split("shards (positions)")[1]
+    assert "latest training run: pretrain-x, step 100" in text
+    assert "val top-1 0.3100" in text

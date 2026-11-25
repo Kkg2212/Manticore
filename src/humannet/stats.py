@@ -97,6 +97,41 @@ def collect(state: StateDB, recent_months: int = 12) -> str:
     return "\n".join(out)
 
 
+def shard_summary(paths: Paths) -> str:
+    """Positions per shard source and split, from the shard manifest."""
+    if not paths.shard_manifest.exists():
+        return "\nshards: none yet (run `humannet prep`)"
+    manifest = json.loads(paths.shard_manifest.read_text(encoding="utf-8"))
+    rows = []
+    for source, by_split in sorted(manifest.get("sources", {}).items()):
+        cells = [by_split.get(split, {}).get("positions", 0) for split in ("train", "val", "test")]
+        splits = manifest.get("splits", {}).get(source, {})
+        val, test = (",".join(splits.get(k) or []) or "-" for k in ("val", "test"))
+        rows.append([source, *cells, val, test])
+    headers = ["source", "train", "val", "test", "val months", "test months"]
+    return "\nshards (positions)\n" + format_table(headers, rows)
+
+
+def latest_run(paths: Paths) -> str:
+    """The newest training run's last validation result."""
+    runs = sorted(paths.runs.glob("*/metrics.jsonl"), key=lambda p: p.stat().st_mtime)
+    runs = [p for p in runs if not p.parent.name.endswith("-smoke")]
+    if not runs:
+        return "\nlatest training run: none"
+    rows = [json.loads(line) for line in runs[-1].read_text(encoding="utf-8").splitlines() if line]
+    val = [r for r in rows if r.get("kind") == "val"]
+    train = [r for r in rows if r.get("kind") == "train"]
+    text = f"\nlatest training run: {runs[-1].parent.name}"
+    if train:
+        text += f", step {train[-1]['step']:,}, {train[-1]['positions_per_s']:,.0f} positions/s"
+    if val:
+        v = val[-1]
+        text += f"\n  val top-1 {v['top1']:.4f}  top-3 {v['top3']:.4f}  at step {v['step']:,}"
+        for source, m in v.get("by_source", {}).items():
+            text += f"\n    {source:<13} top-1 {m['top1']:.4f}  ({m['positions']:,} positions)"
+    return text
+
+
 def report(paths: Paths) -> str:
     sections = []
     if paths.state_db.exists():
@@ -104,6 +139,8 @@ def report(paths: Paths) -> str:
             sections.append(collect(state))
     else:
         sections.append("no ingest state yet (run `humannet ingest`)")
+    sections.append(shard_summary(paths))
+    sections.append(latest_run(paths))
     if paths.registry.exists():
         registry = json.loads(paths.registry.read_text(encoding="utf-8"))
         latest = registry[-1] if registry else None

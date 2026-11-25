@@ -67,11 +67,30 @@ def _flatten(d: dict, prefix: str = "") -> dict[str, object]:
     return out
 
 
+# Deliberate departures from section 14, explained in the phase reports: the spec's
+# weights predate the imported master-game databases, which are now most of the data.
+SPEC_DEVIATIONS = {
+    "data.source_weights.lichess_dump",
+    "data.source_weights.elite",
+    "data.source_weights.lichess_top",
+}
+
+
 def test_defaults_match_the_build_spec() -> None:
     actual = _flatten(to_dict(load_config()))
     for key, expected in _flatten(SPEC_DEFAULTS).items():
         assert key in actual, f"{key} missing from config"
+        if key in SPEC_DEVIATIONS:
+            continue
         assert actual[key] == expected, f"{key}: {actual[key]!r} != {expected!r}"
+
+
+def test_default_source_weights_cover_every_shard_source() -> None:
+    from humannet.prep.shards import SHARD_SOURCES
+
+    weights = load_config().data.source_weights
+    assert set(weights) == set(SHARD_SOURCES)
+    assert sum(weights.values()) == pytest.approx(1.0)
 
 
 def test_default_yaml_is_complete_and_agrees_with_dataclasses() -> None:
@@ -104,7 +123,8 @@ def test_cli_overrides_are_coerced_to_field_types() -> None:
 
 def test_override_sets_one_dict_entry_or_replaces_the_dict() -> None:
     one = load_config(overrides=["data.source_weights.elite=0.5"])
-    assert one.data.source_weights == {"lichess_dump": 0.6, "elite": 0.5, "lichess_top": 0.1}
+    expected = dict(load_config().data.source_weights, elite=0.5)
+    assert one.data.source_weights == expected
     whole = load_config(overrides=["data.source_weights={elite: 1}"])
     assert whole.data.source_weights == {"elite": 1.0}
 

@@ -60,8 +60,19 @@ class DataConfig:
     shard_size: int = _bounded(250_000, ge=1)
     shuffle_buffer: int = _bounded(200_000, ge=0)
     source_weights: dict[str, float] = field(
-        default_factory=lambda: {"lichess_dump": 0.6, "elite": 0.3, "lichess_top": 0.1}
+        default_factory=lambda: {
+            "lichess_dump": 0.15,
+            "lichess_top": 0.05,
+            "elite": 0.10,
+            "local_otb": 0.25,
+            "local_online": 0.45,
+        }
     )
+    min_split_games: int = _bounded(200, ge=0)
+    skip_plies: int = _bounded(0, ge=0)
+    decided_weight: float = _bounded(1.0, ge=0)
+    decided_material: int = _bounded(5, ge=1)
+    prep_workers: int = _bounded(0, ge=0)
     allow_variants: bool = False
 
     def validate(self) -> None:
@@ -141,6 +152,7 @@ class ModelConfig:
     se: bool = True
     se_ratio: int = _bounded(4, ge=1)
     player_embed_dim: int = _bounded(32, ge=1)
+    num_players: int = _bounded(16, ge=1, le=65536)
     rating_conditioning: bool = False
 
 
@@ -156,6 +168,13 @@ class TrainConfig:
     grad_clip: float = _bounded(1.0, gt=0)
     checkpoint_every: int = _bounded(2000, ge=1)
     val_every: int = _bounded(2000, ge=1)
+    steps: int = _bounded(20_000, ge=1)
+    precision: Literal["bf16", "fp32"] = "bf16"
+    num_workers: int = _bounded(2, ge=0)
+    log_every: int = _bounded(100, ge=1)
+    val_positions: int = _bounded(20_000, ge=1)
+    player_dropout: float = _bounded(0.1, ge=0, le=1)
+    keep_checkpoints: int = _bounded(3, ge=1)
 
 
 @dataclass

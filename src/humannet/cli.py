@@ -97,6 +97,28 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument(
         "--player", help="folder name for --file, normally a player_id (default: the file name)"
     )
+    prep = sub.add_parser("prep", parents=[common], help="turn stored games into shards")
+    prep.add_argument(
+        "--rebuild", action="store_true", help="delete every shard and build them all again"
+    )
+    prep.add_argument("--workers", type=int, metavar="N", help="processes, default: auto")
+
+    train = sub.add_parser("train", parents=[common], help="pretrain or fine-tune the network")
+    train.add_argument("mode", choices=["pretrain", "finetune"])
+    train.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        metavar="RUN_ID|PATH",
+        help="continue a run: its id, a checkpoint file, or nothing for the newest run",
+    )
+    train.add_argument("--smoke", action="store_true", help="200 quick steps on a tiny sample")
+    train.add_argument("--steps", type=int, metavar="N", help="total steps (default train.steps)")
+    train.add_argument("--run-id", help="name for a new run (default: mode + timestamp)")
+    train.add_argument(
+        "--init", type=Path, metavar="PATH", help="finetune start (default models/best/model.pt)"
+    )
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -180,6 +202,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         print()
         for summary in summaries:
             print(summary.describe())
+    elif args.command == "prep":
+        from humannet.prep.shards import run_prep
+
+        _setup_logging(paths)
+        paths.ensure_dirs()
+        workers = args.workers if args.workers is not None else cfg.data.prep_workers
+        summary = run_prep(
+            cfg, paths, load_players(paths=paths), rebuild=args.rebuild, workers=workers
+        )
+        print(summary.describe())
+    elif args.command == "train":
+        from humannet.train.train import train
+
+        _setup_logging(paths)
+        paths.ensure_dirs()
+        result = train(
+            cfg,
+            paths,
+            mode=args.mode,
+            run_id=args.run_id,
+            resume=args.resume,
+            steps=args.steps,
+            smoke=args.smoke,
+            init=args.init,
+        )
+        best = "-" if result.best_val_top1 is None else f"{result.best_val_top1:.4f}"
+        print(
+            f"\nrun {result.run_id}: {result.steps:,} steps, "
+            f"{result.positions_per_s:,.0f} positions/s, best val top-1 {best}\n"
+            f"checkpoints in {result.checkpoint_dir}\nmetrics in {result.run_dir / 'metrics.jsonl'}"
+        )
     elif args.command == "verify-players":
         _setup_logging(paths)
         return _verify_players(paths)
