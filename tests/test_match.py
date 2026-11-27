@@ -158,7 +158,7 @@ def test_sprt_can_stop_a_match_early(tiny_model_path, tmp_path: Path) -> None:
         out_dir=tmp_path,
         name="sprt",
         rules=RULES,
-        sprt=SPRT(elo0=0, elo1=10),
+        sprt=SPRT(elo0=0, elo1=10, min_games=4),
         log=lambda _m: None,
     )
     assert result.sprt == "H1" and len(result.games) < 40

@@ -319,7 +319,15 @@ class UciEngine:
         if max(self.player_index.values()) >= model.shape.num_players:
             raise ValueError(f"{file} has room for {model.shape.num_players} players only")
         search = self.cfg.search
-        evaluator = Evaluator(model, device, batch_size=search.batch, cache_size=search.cache_size)
+        if self.evaluator is not None:
+            self.evaluator.close()
+        evaluator = Evaluator(
+            model,
+            device,
+            batch_size=search.batch,
+            cache_size=search.cache_size,
+            backend=search.backend,
+        )
         evaluator.warm_up()
         self.evaluator = evaluator
         self.mcts = MCTS.from_config(evaluator, search, player=self._player())

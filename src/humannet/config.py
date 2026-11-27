@@ -186,6 +186,7 @@ class SearchConfig:
     cache_size: int = _bounded(200_000, ge=0)
     max_tree_nodes: int = _bounded(1_000_000, ge=1)
     move_overhead_ms: int = _bounded(30, ge=0)
+    backend: Literal["auto", "torch", "coreml"] = "auto"
 
 
 CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})
@@ -221,6 +222,7 @@ class SPRTConfig:
     alpha: float = _bounded(0.05, gt=0, lt=0.5)
     beta: float = _bounded(0.05, gt=0, lt=0.5)
     max_games: int = _bounded(600, ge=1)
+    min_games: int = _bounded(40, ge=0)
 
     def validate(self) -> None:
         if self.elo1 <= self.elo0:

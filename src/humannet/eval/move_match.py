@@ -115,7 +115,11 @@ def search_sample(
     device = resolve_device(cfg.device)
     model, _ = load_model(model_path, device, safe=not is_trusted(model_path, paths))
     evaluator = Evaluator(
-        model, device, batch_size=cfg.search.batch, cache_size=cfg.search.cache_size
+        model,
+        device,
+        batch_size=cfg.search.batch,
+        cache_size=cfg.search.cache_size,
+        backend=cfg.search.backend,
     )
     evaluator.warm_up()
     mcts = MCTS.from_config(evaluator, cfg.search)

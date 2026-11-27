@@ -76,6 +76,8 @@ search:
   cache_size: 200000      # network evaluations kept (transposition cache)
   max_tree_nodes: 1000000 # the search stops growing the tree here (about 1.5 GB)
   move_overhead_ms: 30    # time held back per move for GUI/network lag
+  backend: auto           # network runtime for play: coreml (Apple GPU via ONNX Runtime),
+                          # torch, or auto = coreml on Apple silicon, torch elsewhere
 
 cycle:
   min_new_positions: 200000  # new training positions needed before a fine-tune
@@ -90,7 +92,7 @@ cycle:
 
 gate:
   max_regression_pp: 0.3     # largest top-1 drop allowed on any source's test set
-  sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600}
+  sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600, min_games: 40}
   movetime_ms: 200
   max_positions: 0           # test positions per source for the move-match check, 0 = all
   smoke_positions: 30        # random positions the legality smoke test searches

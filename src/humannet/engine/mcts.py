@@ -23,6 +23,13 @@ saw on the other side of the board in training. Values are always the generic on
 
 The tree is kept between searches: when the next position follows from the previous root
 by moves already in the tree, that subtree becomes the new root.
+
+When the evaluator can run a batch in the background (the CoreML backend), the search keeps
+one batch in flight: it walks the tree for the next batch, with the virtual losses of the
+pending one still in place, while the network works on the current batch. Each of the two
+batches is then half of ``batch``, so no more than ``batch`` leaves are ever pending: with
+twice as many virtual losses outstanding the search spreads out and, at equal nodes, played
+about 90 Elo weaker in testing.
 """
 
 from __future__ import annotations
@@ -31,7 +38,8 @@ import math
 import random
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 import chess
@@ -179,6 +187,23 @@ class SearchResult:
         return self.playouts / self.seconds if self.seconds > 0 else 0.0
 
 
+@dataclass
+class _Batch:
+    """Leaves waiting for the network, with what is needed to expand them afterwards."""
+
+    paths: list[list[tuple[Node, int]]] = field(default_factory=list)
+    parents: list[tuple[Node, int]] = field(default_factory=list)
+    moves: list[list[chess.Move]] = field(default_factory=list)
+    planes: list[np.ndarray] = field(default_factory=list)
+    players: list[int] = field(default_factory=list)
+    turns: list[chess.Color] = field(default_factory=list)
+    keys: list[Hashable] = field(default_factory=list)
+    future: Future | None = None
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+
 class MCTS:
     """PUCT search with batched evaluation, tree reuse and a transposition cache (the
     evaluator's)."""
@@ -300,13 +325,16 @@ class MCTS:
         playouts = depth_sum = seldepth = 0
         batch_time = 0.0
         last_info = started
+        pipelined = self.evaluator.overlaps
+        inflight: _Batch | None = None
         while True:
             if stop is not None and stop.is_set():
                 break
             now = time.monotonic()
             if limits.deadline is not None and now + batch_time >= limits.deadline:
                 break
-            if limits.nodes is not None and root.visits >= limits.nodes:
+            waiting = len(inflight) if inflight is not None else 0
+            if limits.nodes is not None and root.visits + waiting >= limits.nodes:
                 break
             settled = (
                 choices < 2
@@ -315,14 +343,27 @@ class MCTS:
             )
             if settled:
                 if limits.infinite and stop is not None:
+                    if inflight is not None:
+                        playouts += self._expand(inflight)
+                        inflight = None
                     stop.wait(0.01)
                     continue
                 break
-            want = self.batch
+            want = max(1, self.batch // 2) if pipelined else self.batch
             if limits.nodes is not None:
-                want = min(want, limits.nodes - root.visits)
+                want = min(want, limits.nodes - root.visits - waiting)
             t0 = time.monotonic()
-            done, dsum, dmax = self._playouts(work, root, want, mask)
+            batch, done, dsum, dmax = self._gather(work, root, want, mask, inflight)
+            if len(batch):
+                batch.future = self.evaluator.submit(batch.planes, batch.players)
+            if inflight is not None:
+                done += self._expand(inflight)
+                inflight = None
+            if len(batch):
+                if pipelined:
+                    inflight = batch
+                else:
+                    done += self._expand(batch)
             batch_time = time.monotonic() - t0
             playouts += done
             depth_sum += dsum
@@ -330,6 +371,8 @@ class MCTS:
             if on_info is not None and time.monotonic() - last_info >= info_every:
                 last_info = time.monotonic()
                 on_info(self._result(root, playouts, started, depth_sum, seldepth, reused))
+        if inflight is not None:
+            playouts += self._expand(inflight)
         return self._result(root, playouts, started, depth_sum, seldepth, reused, mask)
 
     def _decided(
@@ -369,13 +412,30 @@ class MCTS:
     def _playouts(
         self, board: chess.Board, root: Node, want: int, mask: np.ndarray | None
     ) -> tuple[int, int, int]:
-        """Run up to ``want`` playouts; returns (completed, sum of depths, max depth)."""
+        """Run up to ``want`` playouts and wait for them; returns (completed, sum of depths,
+        max depth)."""
+        batch, done, depth_sum, depth_max = self._gather(board, root, want, mask, None)
+        if len(batch):
+            batch.future = self.evaluator.submit(batch.planes, batch.players)
+            done += self._expand(batch)
+        return done, depth_sum, depth_max
+
+    def _gather(
+        self,
+        board: chess.Board,
+        root: Node,
+        want: int,
+        mask: np.ndarray | None,
+        inflight: _Batch | None,
+    ) -> tuple[_Batch, int, int, int]:
+        """Walk the tree up to ``want`` times. Game ends and cached positions are backed up
+        at once; new leaves are collected for the network. Returns (batch, completed, sum
+        of depths, max depth)."""
         evaluator = self.evaluator
-        pending: list[tuple[list[tuple[Node, int]], Node, int, list[chess.Move]]] = []
-        planes, players, turns, keys = [], [], [], []
-        pending_edges: set[tuple[int, int]] = set()
+        batch = _Batch()
+        pending_edges = {(id(n), i) for n, i in inflight.parents} if inflight else set()
         done = collisions = depth_sum = depth_max = 0
-        while done + len(pending) < want and collisions < want:
+        while done + len(batch) < want and collisions < want:
             node = root
             path: list[tuple[Node, int]] = []
             while True:
@@ -417,25 +477,32 @@ class MCTS:
                         self._backup(path, cached.value, float(cached.wdl[1]))
                         done += 1
                     else:
-                        pending.append((path, node, i, moves))
                         pending_edges.add((id(node), i))
-                        planes.append(evaluator.planes(board))
-                        players.append(player)
-                        turns.append(board.turn)
-                        keys.append(key)
+                        batch.paths.append(path)
+                        batch.parents.append((node, i))
+                        batch.moves.append(moves)
+                        batch.planes.append(evaluator.planes(board))
+                        batch.players.append(player)
+                        batch.turns.append(board.turn)
+                        batch.keys.append(key)
             depth_sum += depth
             depth_max = max(depth_max, depth)
             for _ in range(len(path)):
                 board.pop()
+        return batch, done, depth_sum, depth_max
 
-        if pending:
-            moves_list = [p[3] for p in pending]
-            evaluations = evaluator.evaluate_planes(planes, players, turns, moves_list, keys)
-            for (path, node, i, moves), evaluation in zip(pending, evaluations, strict=True):
+    def _expand(self, batch: _Batch) -> int:
+        """Wait for a batch's network results, attach the new nodes and back them up."""
+        assert batch.future is not None
+        outputs = batch.future.result()
+        evaluations = self.evaluator.finish(outputs, batch.turns, batch.moves, batch.keys)
+        for path, (node, i), moves, evaluation in zip(
+            batch.paths, batch.parents, batch.moves, evaluations, strict=True
+        ):
+            if node.children[i] is None:
                 node.children[i] = Node(moves, evaluation)
-                self._backup(path, evaluation.value, float(evaluation.wdl[1]))
-            done += len(pending)
-        return done, depth_sum, depth_max
+            self._backup(path, evaluation.value, float(evaluation.wdl[1]))
+        return len(batch)
 
     @staticmethod
     def _backup(path: list[tuple[Node, int]], value: float, draw: float) -> None:

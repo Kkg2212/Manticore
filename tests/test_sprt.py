@@ -114,3 +114,15 @@ def test_elo_estimate() -> None:
     assert strong.elo == pytest.approx(190.848, abs=1e-3)
     assert strong.low < strong.elo < strong.high
     assert elo_estimate((0, 0, 0), TRINOMIAL_SCORES).samples == 0
+
+
+def test_no_decision_before_the_minimum_number_of_games() -> None:
+    from humannet.eval.sprt import SPRT, llr_pentanomial
+
+    # two identical drawn pairs: the variance estimate is near zero, the LLR far below H0
+    tiny = llr_pentanomial([0, 0, 2, 0, 0], 0, 30)
+    assert tiny < -2.94
+    test = SPRT(elo0=0, elo1=30, min_games=40, max_games=600)
+    assert test.status(tiny, 4) == "continue"
+    assert test.status(tiny, 40) == "H0"
+    assert SPRT(max_games=2, min_games=40).status(0.0, 2) == "inconclusive"

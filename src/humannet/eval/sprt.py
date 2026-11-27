@@ -82,10 +82,18 @@ class SPRT:
     alpha: float = 0.05
     beta: float = 0.05
     max_games: int = 600
+    min_games: int = 40
 
     def status(self, value: float, games: int) -> str:
-        """``H1``, ``H0``, ``inconclusive`` (max games reached) or ``continue``."""
+        """``H1``, ``H0``, ``inconclusive`` (max games reached) or ``continue``.
+
+        No decision before ``min_games``: after only a few games the score variance is
+        badly underestimated (two identical pairs give almost zero), which inflates the
+        LLR and could end a test on noise.
+        """
         lower, upper = bounds(self.alpha, self.beta)
+        if games < min(self.min_games, self.max_games):
+            return "continue"
         if value >= upper:
             return "H1"
         if value <= lower:

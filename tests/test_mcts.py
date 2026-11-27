@@ -160,14 +160,17 @@ def test_transpositions_share_cached_evaluations(evaluator) -> None:
 
 
 def test_player_id_only_on_the_engines_side(evaluator, monkeypatch) -> None:
+    from humannet.prep.encode import PlaneLayout
+
+    stm = PlaneLayout(0).stm
     seen: list[tuple[int, bool]] = []
-    original = evaluator.evaluate_planes
+    run_all = evaluator._run_all
 
-    def spy(planes, players, turns, moves, keys=None):
-        seen.extend(zip(players, turns, strict=True))
-        return original(planes, players, turns, moves, keys)
+    def spy(planes, players):
+        seen.extend((p, bool(x[stm, 0, 0])) for x, p in zip(planes, players, strict=True))
+        return run_all(planes, players)
 
-    monkeypatch.setattr(evaluator, "evaluate_planes", spy)
+    monkeypatch.setattr(evaluator, "_run_all", spy)
     evaluator.clear()
     MCTS(evaluator, batch=8, player=3).search(chess.Board(), SearchLimits(nodes=120))
     assert {p for p, turn in seen if turn == chess.WHITE} == {3}
@@ -259,3 +262,79 @@ def test_score_conversions() -> None:
     assert wdl_from_q(0.2, 0.4) == pytest.approx((0.4, 0.4, 0.2))
     for wdl in [(0.3333, 0.3333, 0.3334), (1.0, 0.0, 0.0), (0.0005, 0.999, 0.0005)]:
         assert sum(wdl_permille(wdl)) == 1000
+
+
+class _Pipelined(Evaluator):
+    """A CPU evaluator that makes the search keep a batch in flight, as with CoreML."""
+
+    @property
+    def overlaps(self) -> bool:
+        return True
+
+
+@pytest.fixture(scope="module")
+def pipelined(tiny_model_path) -> Evaluator:
+    model, _ = load_model(tiny_model_path)
+    return _Pipelined(model, "cpu", batch_size=8, cache_size=10_000)
+
+
+def test_pipelined_search_keeps_the_tree_consistent(pipelined, random_positions) -> None:
+    mcts = MCTS(pipelined, batch=8)
+    boards = [b for b in random.Random(3).sample(random_positions, 40) if not b.is_game_over()]
+    for board in boards[:20]:
+        mcts.reset()
+        result = mcts.search(board, SearchLimits(nodes=64))
+        assert result.best is not None and result.best.move in board.legal_moves
+        assert result.nodes <= 64
+        check_tree(mcts.root)
+    deadline = SearchLimits(deadline=time.monotonic() + 0.3)
+    mcts.reset()
+    result = mcts.search(chess.Board(), deadline)
+    assert result.best is not None
+    check_tree(mcts.root)
+
+
+@pytest.mark.parametrize(("fen", "mate"), MATE_IN_ONE)
+def test_pipelined_search_finds_mate_in_one(pipelined, fen: str, mate: str) -> None:
+    mcts = MCTS(pipelined, batch=16)
+    board = chess.Board(fen)
+    result = mcts.search(board, SearchLimits(nodes=600))
+    board.push(result.best.move)
+    assert board.is_checkmate() and result.best.mate == 1
+
+
+def test_folded_batch_norm_matches_the_network(evaluator) -> None:
+    import copy
+
+    from humannet.engine.evaluator import fold_batch_norm
+
+    model = copy.deepcopy(evaluator.model)
+    for module in model.modules():
+        if isinstance(module, torch.nn.BatchNorm2d):
+            module.running_mean.uniform_(-0.5, 0.5)
+            module.running_var.uniform_(0.5, 2.0)
+    planes = torch.from_numpy(np.stack([evaluator.planes(chess.Board())] * 3))
+    players = torch.tensor([0, 1, 2])
+    with torch.no_grad():
+        ref = model(planes, players)
+        out = fold_batch_norm(model)(planes, players)
+    for a, b in zip(ref, out, strict=True):
+        assert torch.allclose(a, b, atol=1e-4)
+
+
+@pytest.mark.skipif(
+    not __import__("humannet.engine.evaluator", fromlist=["x"]).coreml_available(),
+    reason="ONNX Runtime has no CoreML provider here",
+)
+def test_coreml_backend_matches_torch(tiny_model_path) -> None:
+    model, _ = load_model(tiny_model_path)
+    torch_eval = Evaluator(model, "cpu", batch_size=8, backend="torch")
+    coreml = Evaluator(model, "cpu", batch_size=8, backend="coreml")
+    assert coreml.overlaps and not torch_eval.overlaps
+    boards = [chess.Board(), chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")]
+    planes = np.stack([torch_eval.planes(b) for b in boards])
+    a, b = torch_eval.run(planes, [0, 1]), coreml.run(planes, [0, 1])
+    assert np.abs(a[0] - b[0]).max() < 1e-3 and np.abs(a[1] - b[1]).max() < 1e-4
+    result = MCTS(coreml, batch=8).search(chess.Board(), SearchLimits(nodes=80))
+    assert result.best.move in chess.Board().legal_moves
+    coreml.close()
