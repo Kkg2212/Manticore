@@ -4,12 +4,17 @@ Every expanded node keeps, per legal move: the prior ``P``, visits ``N``, value 
 and draw-probability sum ``D``. Values are always from the point of view of the side
 choosing at that node, in [-1, 1] (win minus loss). The search descends by
 
-    Q(a) + c_puct * P(a) * sqrt(N_node) / (1 + N(a))
+    Q(a) + c * P(a) * sqrt(N_node) / (1 + N(a))
+    c = c_puct + c_puct_factor * ln((N_node + c_puct_base) / c_puct_base)
 
-where a move not visited yet gets Q = Q(node) - fpu_reduction * sqrt(sum of P over the
-visited moves) (first-play urgency). Leaves are gathered ``batch`` at a time: each path
-taken adds a virtual loss (a visit with value -1) so the next descent spreads out, and
-the real value replaces it once the batch has been through the network.
+(``c_puct_factor`` 0 keeps c constant) where a move not visited yet gets
+Q = Q(node) - fpu_reduction * sqrt(sum of P over the visited moves) (first-play urgency).
+``P`` is the network's policy over the legal moves, sharpened or flattened by
+``policy_temperature`` (P ~ policy ** (1 / T); 1 = as trained).
+
+Leaves are gathered ``batch`` at a time: each path taken adds a virtual loss (a visit with
+value -1) so the next descent spreads out, and the real value replaces it once the batch
+has been through the network.
 
 Game ends are scored exactly: checkmate, stalemate, insufficient material, the fifty-move
 rule (halfmove clock >= 100, counted as claimed) and threefold repetition, using
@@ -214,6 +219,9 @@ class MCTS:
         *,
         c_puct: float = 2.0,
         fpu_reduction: float = 0.25,
+        c_puct_base: float = 19652.0,
+        c_puct_factor: float = 0.0,
+        policy_temperature: float = 1.0,
         batch: int = 32,
         max_tree_nodes: int = 1_000_000,
         player: int = 0,
@@ -221,6 +229,9 @@ class MCTS:
         self.evaluator = evaluator
         self.c_puct = c_puct
         self.fpu_reduction = fpu_reduction
+        self.c_puct_base = c_puct_base
+        self.c_puct_factor = c_puct_factor
+        self.policy_temperature = policy_temperature
         self.batch = batch
         self.max_tree_nodes = max_tree_nodes
         self._player = player
@@ -235,6 +246,9 @@ class MCTS:
             evaluator,
             c_puct=cfg.c_puct,
             fpu_reduction=cfg.fpu_reduction,
+            c_puct_base=cfg.c_puct_base,
+            c_puct_factor=cfg.c_puct_factor,
+            policy_temperature=cfg.policy_temperature,
             batch=cfg.batch,
             max_tree_nodes=cfg.max_tree_nodes,
             player=player,
@@ -277,6 +291,13 @@ class MCTS:
             node = child
         return node
 
+    def _node(self, moves: list[chess.Move], evaluation: Evaluation) -> Node:
+        node = Node(moves, evaluation)
+        if self.policy_temperature != 1.0 and len(moves) > 1:
+            p = np.power(np.maximum(node.P, 1e-30), 1.0 / self.policy_temperature)
+            node.P = p / p.sum()
+        return node
+
     def _player_for(self, turn: chess.Color) -> int:
         return self._player if turn == self._root_turn else 0
 
@@ -309,7 +330,7 @@ class MCTS:
                 wdl = wdl_from_q(*over)
                 return SearchResult([], 1, 0, time.monotonic() - started, 0, 0, wdl)
             evaluation = self.evaluator.evaluate([work], [self._player])[0]
-            root = Node(moves, evaluation)
+            root = self._node(moves, evaluation)
         self.root = root
         self._root_start = start_fen
         self._root_stack = tuple(board.move_stack)
@@ -399,12 +420,21 @@ class MCTS:
         top = np.partition(visits, -2)[-2:]
         return top[1] - top[0] > left
 
+    def exploration(self, visits: int) -> float:
+        """The exploration constant c at a node with ``visits`` visits."""
+        if not self.c_puct_factor:
+            return self.c_puct
+        return self.c_puct + self.c_puct_factor * math.log(
+            (visits + self.c_puct_base) / self.c_puct_base
+        )
+
     def _select(self, node: Node, mask: np.ndarray | None) -> int:
         n = node.N
         visited = n > 0
         fpu = node.q - self.fpu_reduction * math.sqrt(float(node.P[visited].sum()))
         q = np.where(visited, node.W / np.maximum(n, 1.0), fpu)
-        score = q + (self.c_puct * math.sqrt(node.n_total + 1)) * node.P / (1.0 + n)
+        c = self.exploration(node.n_total)
+        score = q + (c * math.sqrt(node.n_total + 1)) * node.P / (1.0 + n)
         if mask is not None:
             score[~mask] = -np.inf
         return int(np.argmax(score))
@@ -473,7 +503,7 @@ class MCTS:
                     key = evaluator.key(board, player)
                     cached = evaluator.lookup(key)
                     if cached is not None:
-                        node.children[i] = Node(moves, cached)
+                        node.children[i] = self._node(moves, cached)
                         self._backup(path, cached.value, float(cached.wdl[1]))
                         done += 1
                     else:
@@ -500,7 +530,7 @@ class MCTS:
             batch.paths, batch.parents, batch.moves, evaluations, strict=True
         ):
             if node.children[i] is None:
-                node.children[i] = Node(moves, evaluation)
+                node.children[i] = self._node(moves, evaluation)
             self._backup(path, evaluation.value, float(evaluation.wdl[1]))
         return len(batch)
 

@@ -190,6 +190,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--out", type=Path, help="output file (default: next to the model)")
 
+    book = sub.add_parser("book", parents=[common], help="build or look into the opening book")
+    book_sub = book.add_subparsers(dest="book_command", required=True)
+    book_sub.add_parser("build", parents=[common], help="count the train shards' opening plies")
+    probe = book_sub.add_parser("probe", parents=[common], help="show the book moves of a position")
+    probe.add_argument("moves", nargs="*", help="UCI moves from the start position")
+    probe.add_argument("--fen", help="position to look up instead of moves from the start")
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -200,6 +207,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-check stored games (human-only rules), drop orphans, build dedup keys",
     )
     return parser
+
+
+def _book(cfg: Config, paths: Paths, args: argparse.Namespace) -> int:
+    import chess
+
+    from humannet.engine.book import Book, build_book
+
+    if args.book_command == "build":
+        print(build_book(paths, cfg.book).describe())
+        return 0
+    if not paths.book.is_file():
+        print("no book yet: run `humannet book build`", file=sys.stderr)
+        return 1
+    board = chess.Board(args.fen) if args.fen else chess.Board()
+    for text in args.moves:
+        board.push_uci(text)
+    book = Book.load(paths.book)
+    entries = book.entries(board)
+    if not entries:
+        print("position not in the book")
+        return 0
+    scored = dict((m.move, v) for m, v in book.candidates(board, cfg.book))
+    choice = book.choose(board, cfg.book)
+    total = sum(m.games for m in entries)
+    print(f"{board.fen()}\n{total:,} games")
+    print(f"{'move':<8}{'games':>10}{'share':>8}{'score':>8}{'excess':>9}{'ranked':>9}")
+    for m in entries:
+        ranked = f"{scored[m.move]:+.4f}" if m.move in scored else "-"
+        mark = "  <- book move" if choice is not None and m.move == choice.move else ""
+        print(
+            f"{board.san(m.move):<8}{m.games:>10,}{m.games / total:>8.1%}{m.score:>8.3f}"
+            f"{m.excess:>+9.3f}{ranked:>9}{mark}"
+        )
+    return 0
 
 
 def _verify_players(paths: Paths) -> int:
@@ -499,6 +540,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print()
         for summary in summaries:
             print(summary.describe())
+    elif args.command == "book":
+        return _book(cfg, paths, args)
     elif args.command == "prep":
         from humannet.prep.shards import run_prep
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import threading
 import time
@@ -135,6 +136,38 @@ def test_tree_is_reused_for_the_next_move(evaluator) -> None:
     check_tree(mcts.root)
     other = mcts.search(chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"), SearchLimits(50))
     assert other.tree_reused == 0
+
+
+def test_policy_temperature_reshapes_the_priors(evaluator) -> None:
+    board = chess.Board()
+    raw = MCTS(evaluator, batch=8)
+    raw.search(board, SearchLimits(nodes=1))
+    p = raw.root.P
+    for t in (0.5, 1.6):
+        mcts = MCTS(evaluator, batch=8, policy_temperature=t)
+        mcts.search(board, SearchLimits(nodes=1))
+        want = p ** (1 / t) / (p ** (1 / t)).sum()
+        assert np.allclose(mcts.root.P, want)
+        assert mcts.root.P.sum() == pytest.approx(1.0)
+    hot = MCTS(evaluator, batch=8, policy_temperature=2.0)
+    hot.search(board, SearchLimits(nodes=1))
+    assert hot.root.P.max() < p.max()  # flatter
+    # children get the same treatment, and the search still plays legal moves
+    result = hot.search(board, SearchLimits(nodes=200))
+    assert result.best is not None and result.best.move in board.legal_moves
+    check_tree(hot.root)
+
+
+def test_c_puct_grows_with_visits(evaluator) -> None:
+    flat = MCTS(evaluator, batch=8, c_puct=1.5)
+    assert flat.exploration(0) == flat.exploration(10**6) == 1.5
+    growing = MCTS(evaluator, batch=8, c_puct=1.5, c_puct_factor=2.0, c_puct_base=100.0)
+    assert growing.exploration(0) == pytest.approx(1.5)
+    assert growing.exploration(100) == pytest.approx(1.5 + 2.0 * math.log(2.0))
+    assert growing.exploration(1000) > growing.exploration(100)
+    result = growing.search(chess.Board(), SearchLimits(nodes=200))
+    assert result.best is not None
+    check_tree(growing.root)
 
 
 def test_player_change_resets_the_tree(evaluator) -> None:

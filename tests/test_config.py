@@ -73,6 +73,8 @@ SPEC_DEVIATIONS = {
     "data.source_weights.lichess_dump",
     "data.source_weights.elite",
     "data.source_weights.lichess_top",
+    # tuned by A/B matches at 200 ms/move (2026-11-28): 1.2 with policy_temperature 1.6
+    "search.c_puct",
 }
 
 

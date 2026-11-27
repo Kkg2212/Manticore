@@ -138,7 +138,7 @@ def test_skip_plies_drops_opening_positions(prepped: Paths) -> None:
     options = SampleOptions(skip_plies=10)
     source = train_sources(prepped)["lichess_top"]
     stream = _Stream(source, 7, 0, 1, np.random.default_rng(0), options)
-    records, _ = stream.take(source.positions)
+    records, _, _ = stream.take(source.positions)
     assert records["ply"].min() >= 10
     sample = fixed_sample(train_sources(prepped), 200, 1, options)
     assert sample.records["ply"].min() >= 10

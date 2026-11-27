@@ -128,6 +128,11 @@ class Paths:
         return self.best / "model.pt"
 
     @property
+    def book(self) -> Path:
+        """Opening book built from the train shards (``humannet book build``)."""
+        return self.models / "book.npz"
+
+    @property
     def versions(self) -> Path:
         """Every promoted model, one folder per version (never deleted)."""
         return self.models / "versions"

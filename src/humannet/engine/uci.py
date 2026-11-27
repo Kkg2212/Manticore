@@ -14,6 +14,8 @@ Options:
                 ``best.pt`` of a training run)
   MoveOverhead  milliseconds held back per move for GUI or network lag
   UCI_ShowWDL   add ``wdl`` (permille) to info lines
+  OwnBook       play from the opening book (``models/book.npz``, see
+                :mod:`humannet.engine.book`) while it has a move; search mode only
 
 How long a move takes: ``go nodes N`` and ``go movetime T`` are taken as given. With clocks
 (``wtime``/``btime``) the budget is about 1/30 of the time left plus 0.8 of the increment,
@@ -49,6 +51,7 @@ from humannet.config import GENERIC_PLAYER, Config, ConfigError, load_config, lo
 from humannet.paths import Paths, get_paths
 
 if TYPE_CHECKING:
+    from humannet.engine.book import Book
     from humannet.engine.evaluator import Evaluator
     from humannet.engine.mcts import MCTS, SearchLimits, SearchResult
 
@@ -187,6 +190,7 @@ class UciEngine:
                 Option("ModelPath", "string", str(model_path) if model_path else "<empty>"),
                 Option("MoveOverhead", "spin", cfg.search.move_overhead_ms, 0, 10_000),
                 Option("UCI_ShowWDL", "check", True),
+                Option("OwnBook", "check", cfg.book.enabled),
             )
         }
         self.values: dict[str, Any] = {o.name: o.default for o in self.options.values()}
@@ -203,6 +207,8 @@ class UciEngine:
         self._limits: SearchLimits | None = None
         self._ponder_params: dict[str, Any] | None = None
         self._note = ""
+        self._book: Book | None = None
+        self._book_tried = False
 
     def send(self, line: str) -> None:
         with self._out_lock:
@@ -361,10 +367,46 @@ class UciEngine:
             return SearchLimits(nodes=self.values["Nodes"], deadline=now + budget / 1000)
         return SearchLimits(nodes=self.values["Nodes"])
 
+    def _book_move(
+        self, board: chess.Board, params: dict[str, Any], searchmoves: list[str]
+    ) -> bool:
+        """Answer from the opening book if it has a move here; True if it did."""
+        if (
+            not self.values["OwnBook"]
+            or self.values["HumanMode"]
+            or searchmoves
+            or params.get("infinite")
+            or params.get("ponder")
+        ):
+            return False
+        if not self._book_tried:
+            self._book_tried = True
+            from humannet.engine.book import Book
+
+            if self.paths.book.is_file():
+                try:
+                    self._book = Book.load(self.paths.book)
+                except (OSError, ValueError, KeyError) as exc:
+                    self.send(f"info string book not loaded: {exc}")
+        if self._book is None:
+            return False
+        choice = self._book.choose(board, self.cfg.book, self.rng)
+        if choice is None:
+            return False
+        self.send(
+            f"info string book {choice.move.uci()} ({choice.games:,} games, "
+            f"score {choice.score:.3f}, excess {choice.excess:+.3f})"
+        )
+        self.send(f"info depth 1 nodes 0 time 0 pv {choice.move.uci()}")
+        self.send(f"bestmove {choice.move.uci()}")
+        return True
+
     def _go(self, tokens: Sequence[str], _rest: str) -> None:
         self._wait_search()
         params, searchmoves = parse_go(tokens)
         board = self.board.copy()
+        if self._book_move(board, params, searchmoves):
+            return
         try:
             self._ensure_model()
         except Exception as exc:

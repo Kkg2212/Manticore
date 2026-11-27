@@ -78,8 +78,10 @@ def humannet_spec(
     temperature: float = 0.0,
     player: str = "generic",
     extra_args: Sequence[str] = (),
+    book: bool | None = None,
 ) -> EngineSpec:
-    """Our UCI engine in a subprocess. ``nodes`` (or HumanMode) beats ``movetime_ms``."""
+    """Our UCI engine in a subprocess. ``nodes`` (or HumanMode) beats ``movetime_ms``.
+    ``book`` sets OwnBook (None keeps the engine's default, ``book.enabled``)."""
     if human:
         limit = chess.engine.Limit(nodes=1)
     elif nodes is not None:
@@ -91,6 +93,8 @@ def humannet_spec(
     options: dict[str, Any] = {"HumanMode": human, "Temperature": str(temperature)}
     if player != "generic":
         options["Player"] = player
+    if book is not None:
+        options["OwnBook"] = book
     command = [sys.executable, "-m", "humannet.engine.uci", "--model", str(model), *extra_args]
     return EngineSpec(name, command, limit, options)
 

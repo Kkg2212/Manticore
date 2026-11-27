@@ -85,6 +85,8 @@ def sample_options(cfg: Config, train: bool) -> SampleOptions:
         decided_weight=cfg.data.decided_weight if train else 1.0,
         decided_material=cfg.data.decided_material,
         player_dropout=cfg.train.player_dropout if train else 0.0,
+        rating_diff_dropout=cfg.train.rating_diff_dropout if train else 0.0,
+        policy_result_weights=tuple(cfg.train.policy_result_weights) if train else (1.0,) * 3,
     )
 
 
@@ -145,11 +147,14 @@ class Trainer:
         use_amp = cfg.train.precision == "bf16" and device.type in ("mps", "cuda")
         self.amp_dtype = torch.bfloat16 if use_amp else None
 
-    def _forward(self, batch: Mapping[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    def _forward(
+        self, batch: Mapping[str, torch.Tensor], aux: bool = False
+    ) -> dict[str, torch.Tensor]:
+        args = (batch["planes"], batch["player"], batch["rating"], batch.get("rating_diff"))
         if self.amp_dtype is None:
-            return self.model(batch["planes"], batch["player"], batch["rating"])
+            return self.model.forward_all(*args, aux=aux)
         with torch.autocast(self.device.type, dtype=self.amp_dtype):
-            return self.model(batch["planes"], batch["player"], batch["rating"])
+            return self.model.forward_all(*args, aux=aux)
 
     def to_device(self, batch: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         return {k: v.to(self.device, non_blocking=True) for k, v in batch.items()}
@@ -177,13 +182,17 @@ class Trainer:
         for lo in range(0, n, self.micro_batch):
             part = {k: v[lo : lo + self.micro_batch] for k, v in batch.items()}
             share = part["weight"].sum() / total_weight
-            policy_logits, value_logits = self._forward(part)
+            out = self._forward(part, aux=True)
             losses = compute_losses(
-                policy_logits,
-                value_logits,
+                out["policy"],
+                out["value"],
                 part,
                 value_weight=self.cfg.train.value_weight,
                 smoothing=self.cfg.train.label_smoothing,
+                moves_left=out.get("moves_left"),
+                reply=out.get("reply"),
+                moves_left_weight=self.cfg.train.moves_left_weight,
+                reply_weight=self.cfg.train.reply_weight,
             )
             (losses.total * share).backward()
             sums["loss"] += losses.total.detach() * share
@@ -202,7 +211,8 @@ class Trainer:
         per: dict[int, torch.Tensor] = {}
         for raw in batches:
             batch = self.to_device(raw)
-            policy_logits, value_logits = self._forward(batch)
+            out = self._forward(batch)
+            policy_logits, value_logits = out["policy"], out["value"]
             nll = policy_nll(policy_logits, batch["legal"], batch["move"])
             value = torch.nn.functional.cross_entropy(
                 value_logits.float(), 2 - batch["result"], reduction="none"
