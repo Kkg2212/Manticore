@@ -148,7 +148,12 @@ def legal_indices(board: chess.Board, moves: list[chess.Move] | None = None) -> 
     """Policy indices of ``moves`` (default: all legal moves, in python-chess order)."""
     if moves is None:
         moves = list(board.legal_moves)
-    flip = 56 if board.turn == chess.BLACK else 0
+    return move_indices(moves, board.turn)
+
+
+def move_indices(moves: list[chess.Move], turn: chess.Color) -> np.ndarray:
+    """Policy indices of moves played by ``turn`` (no legality check)."""
+    flip = 56 if turn == chess.BLACK else 0
     out = np.empty(len(moves), dtype=np.int64)
     for i, move in enumerate(moves):
         promotion = move.promotion

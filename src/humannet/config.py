@@ -183,6 +183,9 @@ class SearchConfig:
     c_puct: float = _bounded(2.0, gt=0)
     fpu_reduction: float = _bounded(0.25, ge=0)
     batch: int = _bounded(32, ge=1)
+    cache_size: int = _bounded(200_000, ge=0)
+    max_tree_nodes: int = _bounded(1_000_000, ge=1)
+    move_overhead_ms: int = _bounded(30, ge=0)
 
 
 @dataclass
@@ -213,6 +216,36 @@ class GateConfig:
 
 
 @dataclass
+class EvalConfig:
+    """Move-match, calibration, matches and the benchmark ladder."""
+
+    max_positions: int = _bounded(0, ge=0)
+    search_positions: int = _bounded(2000, ge=0)
+    batch_size: int = _bounded(1024, ge=1)
+    movetime_ms: int = _bounded(200, ge=1)
+    match_games: int = _bounded(20, ge=2)
+    match_elo: int = _bounded(2000, ge=0)
+    ladder_elos: list[int] = field(default_factory=lambda: [1500, 2000, 2500])
+    ladder_games: int = _bounded(20, ge=2)
+    opening_min_plies: int = _bounded(8, ge=0)
+    opening_max_plies: int = _bounded(12, ge=0)
+    max_plies: int = _bounded(400, ge=1)
+    resign_cp: int = _bounded(1000, ge=1)
+    resign_plies: int = _bounded(8, ge=2)
+    draw_cp: int = _bounded(10, ge=0)
+    draw_plies: int = _bounded(12, ge=2)
+    draw_min_ply: int = _bounded(80, ge=0)
+
+    def validate(self) -> None:
+        if self.match_games % 2 or self.ladder_games % 2:
+            raise ConfigError("eval.match_games and eval.ladder_games must be even (pairs)")
+        if self.opening_min_plies > self.opening_max_plies:
+            raise ConfigError("eval.opening_min_plies must not exceed eval.opening_max_plies")
+        if not self.ladder_elos:
+            raise ConfigError("eval.ladder_elos must list at least one level")
+
+
+@dataclass
 class BenchConfig:
     """The Stockfish WASM build in ``bench/``. Used as a benchmark opponent only."""
 
@@ -232,6 +265,7 @@ class Config:
     search: SearchConfig = field(default_factory=SearchConfig)
     cycle: CycleConfig = field(default_factory=CycleConfig)
     gate: GateConfig = field(default_factory=GateConfig)
+    eval: EvalConfig = field(default_factory=EvalConfig)
     bench: BenchConfig = field(default_factory=BenchConfig)
 
 

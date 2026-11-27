@@ -68,11 +68,36 @@ train:
   player_dropout: 0.1   # chance the player id is replaced by 0 (generic)
   keep_checkpoints: 3   # latest step checkpoints kept per run, besides best.pt
 
-search: {nodes: 400, c_puct: 2.0, fpu_reduction: 0.25, batch: 32}
+search:
+  nodes: 400
+  c_puct: 2.0
+  fpu_reduction: 0.25
+  batch: 32               # leaves evaluated together
+  cache_size: 200000      # network evaluations kept (transposition cache)
+  max_tree_nodes: 1000000 # the search stops growing the tree here (about 1.5 GB)
+  move_overhead_ms: 30    # time held back per move for GUI/network lag
 
 cycle: {min_new_positions: 200000, new_fraction: 0.3, keep_checkpoints: 5}
 
 gate: {max_regression_pp: 0.3, sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600}, movetime_ms: 200}
+
+eval:
+  max_positions: 0        # test positions per source for move-match/calibration, 0 = all
+  search_positions: 2000  # test positions move-match also searches with search.nodes
+  batch_size: 1024
+  movetime_ms: 200        # per move for both engines in matches and the ladder
+  match_games: 20         # played in colour-swapped pairs, so even
+  match_elo: 2000         # benchmark strength for `eval match`, 0 = full strength
+  ladder_elos: [1500, 2000, 2500]
+  ladder_games: 20        # per level
+  opening_min_plies: 8    # openings are the first 8-12 plies of held-out human games
+  opening_max_plies: 12
+  max_plies: 400          # longer games are adjudicated drawn
+  resign_cp: 1000         # both engines agree one side is this far ahead ...
+  resign_plies: 8         # ... for this many plies in a row
+  draw_cp: 10             # both engines within this of 0 ...
+  draw_plies: 12          # ... for this many plies, once draw_min_ply plies are played
+  draw_min_ply: 80
 
 # Stockfish WASM in bench/, benchmark opponent only. Never used for training data.
 bench: {node: node, threads: 1, hash_mb: 16}

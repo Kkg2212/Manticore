@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import math
-import shutil
 from dataclasses import replace
 
 import pytest
 import torch
 
-from conftest import PLAYERS_YAML, TESTS
 from humannet.config import load_config
 from humannet.model.net import HumanNet, NetShape
 from humannet.paths import Paths
@@ -17,7 +15,7 @@ from humannet.prep.dataset import SampleOptions, ShardDataset, group_shards
 from humannet.prep.shards import load_manifest, manifest_entries
 from humannet.train.metrics import policy_nll, read_metrics, value_target
 from humannet.train.train import Trainer, find_checkpoint, load_model, lr_factor, train
-from prep_helpers import build_corpus, prep_corpus
+from prep_helpers import prepared_project
 
 TINY = [
     "device=cpu",
@@ -33,14 +31,7 @@ TINY = [
 
 @pytest.fixture(scope="module")
 def prepped(tmp_path_factory: pytest.TempPathFactory) -> Paths:
-    root = tmp_path_factory.mktemp("train")
-    (root / "config").mkdir()
-    shutil.copy(TESTS.parent / "config" / "default.yaml", root / "config" / "default.yaml")
-    (root / "config" / "players.yaml").write_text(PLAYERS_YAML, encoding="utf-8")
-    paths = Paths(root)
-    build_corpus(paths)
-    prep_corpus(paths)
-    return paths
+    return prepared_project(tmp_path_factory.mktemp("train"))
 
 
 def fixed_batch(paths: Paths, n: int = 32) -> dict[str, torch.Tensor]:

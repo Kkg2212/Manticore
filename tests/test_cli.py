@@ -45,3 +45,16 @@ def test_module_entry_point_runs() -> None:
         check=True,
     )
     assert yaml.safe_load(result.stdout)["device"] == "cpu"
+
+
+def test_eval_arguments() -> None:
+    args = build_parser().parse_args(
+        ["eval", "ladder", "--elos", "1500", "2500", "--games", "10", "--movetime", "100"]
+    )
+    assert (args.what, args.elos, args.games, args.movetime) == ("ladder", [1500, 2500], 10, 100)
+    args = build_parser().parse_args(["eval", "match", "--human", "--player", "carlsen"])
+    assert args.human and args.player == "carlsen" and args.opponent == "bench"
+    args = build_parser().parse_args(["eval", "move-match", "--max-positions", "0"])
+    assert args.max_positions == 0 and args.model is None
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["eval", "everything"])

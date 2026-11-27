@@ -15,10 +15,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from humannet.config import ConfigError, dump_yaml, load_config, load_env, load_players
+from humannet.config import Config, ConfigError, dump_yaml, load_config, load_env, load_players
 from humannet.paths import Paths, check_month, get_paths
 
 INGEST_SOURCES = ("chesscom", "lichess_elite", "lichess_top", "lichess_dump")
+EVAL_KINDS = ("move-match", "calibration", "match", "ladder")
 _logging_ready = False
 
 
@@ -119,6 +120,40 @@ def build_parser() -> argparse.ArgumentParser:
         "--init", type=Path, metavar="PATH", help="finetune start (default models/best/model.pt)"
     )
 
+    evaluate = sub.add_parser(
+        "eval", parents=[common], help="move-match, calibration, matches and the benchmark ladder"
+    )
+    evaluate.add_argument("what", choices=EVAL_KINDS)
+    evaluate.add_argument(
+        "--model", type=Path, help="checkpoint (default models/best/model.pt, else newest best.pt)"
+    )
+    evaluate.add_argument("--run-id", help="output folder name under runs/ (default: timestamped)")
+    evaluate.add_argument(
+        "--max-positions", type=int, metavar="N", help="test positions per source, 0 = all"
+    )
+    evaluate.add_argument(
+        "--search-positions", type=int, metavar="N", help="positions move-match also searches"
+    )
+    evaluate.add_argument(
+        "--nodes", type=int, metavar="N", help="search nodes (matches: per move, not movetime)"
+    )
+    evaluate.add_argument("--workers", type=int, default=3, help="data loader processes")
+    evaluate.add_argument("--games", type=int, metavar="N", help="games per match or level")
+    evaluate.add_argument("--movetime", type=int, metavar="MS", help="time per move")
+    evaluate.add_argument(
+        "--elo", type=int, help="benchmark strength for `match`, 0 = full strength"
+    )
+    evaluate.add_argument("--elos", type=int, nargs="+", metavar="ELO", help="ladder levels")
+    evaluate.add_argument(
+        "--opponent", default="bench", help="`match` opponent: bench (default) or a checkpoint"
+    )
+    evaluate.add_argument("--human", action="store_true", help="play in HumanMode (policy only)")
+    evaluate.add_argument("--temperature", type=float, default=0.0)
+    evaluate.add_argument("--player", default="generic", help="player id to play as")
+    evaluate.add_argument(
+        "--sprt", action="store_true", help="stop a match once the SPRT (gate.sprt) decides"
+    )
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -163,6 +198,139 @@ def _verify_players(paths: Paths) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps([asdict(c) for c in checks], indent=1), encoding="utf-8")
     print(f"\nreport written to {out}")
+    return 0
+
+
+def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
+    from humannet.eval.common import new_run_dir, resolve_model
+
+    log = logging.getLogger("humannet.eval").info
+    model = resolve_model(paths, args.model)
+    run_dir = new_run_dir(paths, args.what, args.run_id)
+    log("evaluating %s; output in %s", model, run_dir)
+    ev = cfg.eval
+    max_positions = ev.max_positions if args.max_positions is None else args.max_positions
+    if args.what == "move-match":
+        from humannet.eval.move_match import run_move_match
+
+        summary = run_move_match(
+            cfg,
+            paths,
+            model,
+            run_dir=run_dir,
+            max_positions=max_positions,
+            search_positions=(
+                ev.search_positions if args.search_positions is None else args.search_positions
+            ),
+            nodes=args.nodes or cfg.search.nodes,
+            workers=args.workers,
+            log=log,
+        )
+        policy = summary["policy"]
+        print(
+            f"\npolicy top-1 {policy['top1']:.2%}, top-3 {policy['top3']:.2%} over "
+            f"{policy['positions']:,} test positions"
+        )
+        if "search" in summary:
+            s = summary["search"]
+            print(
+                f"search ({s['nodes']} nodes) top-1 {s['search_top1']:.2%} vs policy "
+                f"{s['policy_top1']:.2%} on the same {s['positions']:,} positions"
+            )
+        print(f"reports: {run_dir / 'move_match.md'}, {run_dir / 'calibration.md'}")
+        return 0
+    if args.what == "calibration":
+        from humannet.eval.calibration import run_calibration
+
+        summary = run_calibration(
+            cfg,
+            paths,
+            model,
+            run_dir=run_dir,
+            max_positions=max_positions,
+            workers=args.workers,
+            log=log,
+        )
+        print(
+            f"\nBrier {summary['brier']:.4f} (base rate {summary['brier_base_rate']:.4f}), "
+            f"ECE {summary['ece']:.4f}, log loss {summary['log_loss']:.4f}"
+        )
+        print(f"report: {run_dir / 'calibration.md'}")
+        return 0
+
+    from humannet.eval.ladder import run_ladder
+    from humannet.eval.match import Adjudication, bench_spec, humannet_spec, run_match
+    from humannet.eval.openings import save_openings, select_openings
+    from humannet.eval.sprt import SPRT
+
+    games = args.games or (ev.match_games if args.what == "match" else ev.ladder_games)
+    if games % 2:
+        print("--games must be even (each opening is played with both colours)", file=sys.stderr)
+        return 2
+    movetime = args.movetime or ev.movetime_ms
+    openings = select_openings(
+        paths,
+        games // 2,
+        seed=cfg.seed,
+        min_plies=ev.opening_min_plies,
+        max_plies=ev.opening_max_plies,
+    )
+    save_openings(run_dir / "openings.json", openings)
+    passthrough = [x for c in args.config for x in ("--config", str(c))]
+    passthrough += [x for o in args.overrides for x in ("--set", o)]
+    name = "HumanNet" + (" HumanMode" if args.human else "")
+    if args.player != "generic":
+        name += f" ({args.player})"
+    settings = {
+        "movetime_ms": movetime,
+        "nodes": args.nodes,
+        "human": args.human,
+        "temperature": args.temperature,
+        "player": args.player,
+        "extra_args": passthrough,
+    }
+    candidate = humannet_spec(model, name=name, **settings)
+    if args.what == "ladder":
+        summary = run_ladder(
+            candidate,
+            cfg,
+            paths,
+            elos=args.elos or ev.ladder_elos,
+            games=games,
+            movetime_ms=movetime,
+            openings=openings,
+            out_dir=run_dir,
+            log=log,
+        )
+        print()
+        print((run_dir / "ladder.md").read_text(encoding="utf-8"))
+        return 0
+    if args.opponent == "bench":
+        elo = ev.match_elo if args.elo is None else args.elo
+        opponent = bench_spec(paths, cfg.bench, movetime_ms=movetime, elo=elo or None)
+    else:
+        opponent = humannet_spec(Path(args.opponent), name="HumanNet opponent", **settings)
+    sprt = SPRT(**asdict(cfg.gate.sprt)) if args.sprt else None
+    match = run_match(
+        candidate,
+        opponent,
+        openings,
+        games=games,
+        out_dir=run_dir,
+        name="match",
+        rules=Adjudication.from_config(ev),
+        sprt=sprt,
+        log=log,
+    )
+    s = match.summary()
+    print(
+        f"\n{s['candidate']} vs {s['opponent']}: +{s['wins']} ={s['draws']} -{s['losses']} "
+        f"({s['points']:g}/{s['games']}), Elo {s['elo']:+.0f} "
+        f"[{s['elo_low']:+.0f}, {s['elo_high']:+.0f}], illegal moves: {s['illegal_moves'] or 0}"
+    )
+    if s["sprt"]:
+        print(f"SPRT: {s['sprt']} (LLR {s['llr']:.2f})")
+    print(f"games: {run_dir / 'matches' / 'match.pgn'}")
     return 0
 
 
@@ -233,6 +401,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{result.positions_per_s:,.0f} positions/s, best val top-1 {best}\n"
             f"checkpoints in {result.checkpoint_dir}\nmetrics in {result.run_dir / 'metrics.jsonl'}"
         )
+    elif args.command == "eval":
+        _setup_logging(paths)
+        return _evaluate(args, cfg, paths)
     elif args.command == "verify-players":
         _setup_logging(paths)
         return _verify_players(paths)

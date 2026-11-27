@@ -31,6 +31,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from humannet.config import Config, build, config_hash, dump_yaml, resolve_device, to_dict
+from humannet.model.checkpoint import load_checkpoint, load_model
 from humannet.model.net import HumanNet, NetShape, count_parameters
 from humannet.paths import Paths
 from humannet.prep.dataset import (
@@ -268,18 +269,6 @@ def _save(path: Path, payload: Mapping[str, Any]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     torch.save(dict(payload), tmp)
     tmp.replace(path)
-
-
-def load_checkpoint(path: Path) -> dict[str, Any]:
-    return torch.load(path, map_location="cpu", weights_only=False)
-
-
-def load_model(path: Path, device: torch.device | str = "cpu") -> tuple[HumanNet, dict[str, Any]]:
-    """Rebuild a network from any checkpoint written by this module."""
-    payload = load_checkpoint(path)
-    model = HumanNet(NetShape(**payload["shape"]))
-    model.load_state_dict(payload["model"])
-    return model.to(device).eval(), payload
 
 
 def find_checkpoint(checkpoints: Path, resume: str) -> Path:

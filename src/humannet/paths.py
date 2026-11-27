@@ -123,6 +123,19 @@ class Paths:
         return self.models / "registry.json"
 
     @property
+    def best_model(self) -> Path:
+        """The promoted model the engine plays with by default."""
+        return self.best / "model.pt"
+
+    def default_model(self) -> Path | None:
+        """``models/best/model.pt`` once a model has been promoted, else the newest
+        ``best.pt`` of any training run, else None."""
+        if self.best_model.is_file():
+            return self.best_model
+        runs = list(self.checkpoints.glob("*/best.pt")) if self.checkpoints.is_dir() else []
+        return max(runs, key=lambda p: p.stat().st_mtime) if runs else None
+
+    @property
     def runs(self) -> Path:
         return self.root / "runs"
 

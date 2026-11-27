@@ -3,6 +3,7 @@
 Every training label has to come from a human game. So the packages that fetch, encode or
 learn from data (ingest, prep, model, train) may not import the Stockfish launcher, our own
 search/UCI engine, or python-chess's engine module, and may not even mention Stockfish.
+Our own engine package must not use the benchmark either: its moves come from the network.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import humannet
 PACKAGE_DIR = Path(humannet.__file__).resolve().parent
 TRAINING_PACKAGES = ("ingest", "prep", "model", "train")
 FORBIDDEN_MODULES = ("humannet.eval", "humannet.engine", "chess.engine")
+ENGINE_FORBIDDEN = ("humannet.eval", "chess.engine")
 
 
 def _module_name(path: Path, package_dir: Path) -> str:
@@ -44,11 +46,15 @@ def _imports(tree: ast.AST, module: str, is_package: bool) -> list[tuple[int, st
     return found
 
 
-def _is_forbidden(name: str) -> bool:
-    return any(name == m or name.startswith(m + ".") for m in FORBIDDEN_MODULES)
+def _is_forbidden(name: str, forbidden: tuple[str, ...]) -> bool:
+    return any(name == m or name.startswith(m + ".") for m in forbidden)
 
 
-def find_violations(package_dir: Path, packages: tuple[str, ...] = TRAINING_PACKAGES) -> list[str]:
+def find_violations(
+    package_dir: Path,
+    packages: tuple[str, ...] = TRAINING_PACKAGES,
+    forbidden: tuple[str, ...] = FORBIDDEN_MODULES,
+) -> list[str]:
     """Describe every forbidden import or Stockfish mention in the given sub-packages."""
     problems = []
     for pkg in packages:
@@ -57,7 +63,7 @@ def find_violations(package_dir: Path, packages: tuple[str, ...] = TRAINING_PACK
             rel = path.relative_to(package_dir.parent)
             module = _module_name(path, package_dir)
             for lineno, name in _imports(ast.parse(source), module, path.name == "__init__.py"):
-                if _is_forbidden(name):
+                if _is_forbidden(name, forbidden):
                     problems.append(f"{rel}:{lineno} imports {name}")
             for lineno, line in enumerate(source.splitlines(), start=1):
                 if "stockfish" in line.lower():
@@ -67,6 +73,10 @@ def find_violations(package_dir: Path, packages: tuple[str, ...] = TRAINING_PACK
 
 def test_training_code_has_no_engine_imports() -> None:
     assert find_violations(PACKAGE_DIR) == []
+
+
+def test_engine_does_not_use_the_benchmark() -> None:
+    assert find_violations(PACKAGE_DIR, ("engine",), ENGINE_FORBIDDEN) == []
 
 
 def test_training_modules_do_not_load_eval_or_engine_transitively() -> None:

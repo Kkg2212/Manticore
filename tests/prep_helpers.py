@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from conftest import fixture_text, split_games
+from conftest import PLAYERS_YAML, TESTS, fixture_text, split_games
 from humannet.config import load_config, load_players
 from humannet.ingest.local_pgn import game_from_local_pgn
 from humannet.ingest.pgn_store import PgnStore, format_pgn
@@ -125,3 +127,14 @@ def prep_corpus(paths: Paths) -> PrepSummary:
     """Run prep in-process; one month per split, since the corpus months are tiny."""
     cfg = load_config(paths=paths, overrides=["data.min_split_games=1"])
     return run_prep(cfg, paths, load_players(paths=paths), workers=1)
+
+
+def prepared_project(root: Path) -> Paths:
+    """A throwaway project under ``root`` with the corpus stored and turned into shards."""
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    shutil.copy(TESTS.parent / "config" / "default.yaml", root / "config" / "default.yaml")
+    (root / "config" / "players.yaml").write_text(PLAYERS_YAML, encoding="utf-8")
+    paths = Paths(root)
+    build_corpus(paths)
+    prep_corpus(paths)
+    return paths

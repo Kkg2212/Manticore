@@ -1,0 +1,23 @@
+#!/bin/sh
+# HumanNet UCI engine for chess GUIs (Cute Chess, En Croissant, ...): point the GUI at this
+# file. Extra arguments go to the engine, e.g. --model PATH or --set search.nodes=800.
+script="$0"
+while [ -L "$script" ]; do
+    link="$(readlink "$script")"
+    case "$link" in
+        /*) script="$link" ;;
+        *) script="$(dirname "$script")/$link" ;;
+    esac
+done
+root="$(cd "$(dirname "$script")/.." && pwd)"
+if [ -x "$root/.venv/bin/python" ]; then
+    exec "$root/.venv/bin/python" -m humannet.engine.uci "$@"
+fi
+# GUIs often start engines with a bare PATH, so look in the usual places for uv too.
+for uv in "$(command -v uv)" "$HOME/.local/bin/uv" /opt/homebrew/bin/uv /usr/local/bin/uv; do
+    if [ -n "$uv" ] && [ -x "$uv" ]; then
+        exec "$uv" run --quiet --project "$root" python -m humannet.engine.uci "$@"
+    fi
+done
+echo "humannet-uci: no .venv in $root and uv not found; run 'uv sync' there first" >&2
+exit 1

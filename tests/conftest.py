@@ -245,3 +245,32 @@ def project(tmp_path: Path) -> Paths:
     shutil.copy(TESTS.parent / "config" / "default.yaml", config_dir / "default.yaml")
     (config_dir / "players.yaml").write_text(PLAYERS_YAML, encoding="utf-8")
     return Paths(tmp_path)
+
+
+def save_tiny_model(path: Path, seed: int = 0, **shape: Any) -> Path:
+    """A small random network saved the way the trainer saves ``best.pt``."""
+    import dataclasses
+
+    import torch
+
+    from humannet.model.net import HumanNet, NetShape
+
+    torch.manual_seed(seed)
+    net_shape = NetShape(**{"blocks": 1, "filters": 16, **shape})
+    model = HumanNet(net_shape)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "kind": "model",
+            "shape": dataclasses.asdict(net_shape),
+            "model": model.state_dict(),
+            "step": 0,
+        },
+        path,
+    )
+    return path
+
+
+@pytest.fixture(scope="session")
+def tiny_model_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return save_tiny_model(tmp_path_factory.mktemp("model") / "tiny.pt")
