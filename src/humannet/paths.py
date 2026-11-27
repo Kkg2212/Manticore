@@ -127,6 +127,27 @@ class Paths:
         """The promoted model the engine plays with by default."""
         return self.best / "model.pt"
 
+    @property
+    def versions(self) -> Path:
+        """Every promoted model, one folder per version (never deleted)."""
+        return self.models / "versions"
+
+    def version_dir(self, name: str) -> Path:
+        return self.versions / safe_component(name)
+
+    @property
+    def cycle_lock(self) -> Path:
+        return self.data / "cycle.lock"
+
+    @property
+    def cycle_history(self) -> Path:
+        """One JSON line per `humannet cycle` run, including the ones that stopped early."""
+        return self.runs / "cycles.jsonl"
+
+    @property
+    def ops(self) -> Path:
+        return self.root / "ops"
+
     def default_model(self) -> Path | None:
         """``models/best/model.pt`` once a model has been promoted, else the newest
         ``best.pt`` of any training run, else None."""

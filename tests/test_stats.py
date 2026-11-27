@@ -35,7 +35,7 @@ def test_report_on_a_small_database(project: Paths) -> None:
     assert "carlsen" in text and "firouzja" in text
     assert "2026-10" in text and "2026-11" in text
     assert "base_time 7" in text
-    assert "none trained yet" in text
+    assert "promoted models: none yet" in text
 
 
 def test_stats_command(project: Paths, monkeypatch: pytest.MonkeyPatch, capsys) -> None:

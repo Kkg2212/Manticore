@@ -8,12 +8,14 @@ from dataclasses import replace
 import pytest
 import torch
 
+from conftest import save_tiny_model
 from humannet.config import load_config
 from humannet.model.net import HumanNet, NetShape
 from humannet.paths import Paths
 from humannet.prep.dataset import SampleOptions, ShardDataset, group_shards
 from humannet.prep.shards import load_manifest, manifest_entries
 from humannet.train.metrics import policy_nll, read_metrics, value_target
+from humannet.train.replay import plan_replay, train_shards
 from humannet.train.train import Trainer, find_checkpoint, load_model, lr_factor, train
 from prep_helpers import prepared_project
 
@@ -139,3 +141,37 @@ def test_smoke_run_trains_end_to_end(project: Paths) -> None:
         "ckpt-0000200.pt",
     ]
     assert not project.shards.exists() or not any(project.shards.iterdir())
+
+
+def test_finetune_on_a_replay_mix_resumes_exactly(prepped: Paths) -> None:
+    cfg = load_config(
+        paths=prepped,
+        overrides=TINY + ["train.checkpoint_every=2", "train.val_every=100", "train.log_every=1"],
+    )
+    start = save_tiny_model(prepped.root / "start.pt", seed=3)
+    entries = manifest_entries(load_manifest(prepped))
+    seen = {rel for rel in train_shards(entries) if not rel.startswith("lichess_top/2026-08")}
+    plan = plan_replay(
+        prepped.shards, entries, seen, new_fraction=0.5, source_weights=cfg.data.source_weights
+    )
+    assert plan.new_positions > 0 and plan.new_share == pytest.approx(0.5)
+    first = train(cfg, prepped, mode="finetune", run_id="ft", steps=4, init=start, replay=plan)
+    full = {r["step"]: r["loss"] for r in read_metrics(first.run_dir / "metrics.jsonl", "train")}
+    payload = torch.load(first.checkpoint_dir / "ckpt-0000002.pt", weights_only=False)
+    assert payload["mode"] == "finetune" and payload["init"] == str(start)
+    assert payload["replay"]["new_shards"] == list(plan.new_shards)
+
+    resumed = train(
+        cfg, prepped, run_id="ft-again", resume=str(first.checkpoint_dir / "ckpt-0000002.pt")
+    )
+    again = {r["step"]: r["loss"] for r in read_metrics(resumed.run_dir / "metrics.jsonl", "train")}
+    assert sorted(again) == [3, 4]
+    for step in (3, 4):
+        assert again[step] == pytest.approx(full[step], rel=1e-6, abs=1e-7)
+
+
+def test_finetune_needs_a_matching_network(prepped: Paths) -> None:
+    cfg = load_config(paths=prepped, overrides=TINY)
+    other = save_tiny_model(prepped.root / "wide.pt", filters=24)
+    with pytest.raises(ValueError, match="different network shape"):
+        train(cfg, prepped, mode="finetune", run_id="ft-bad", steps=1, init=other)

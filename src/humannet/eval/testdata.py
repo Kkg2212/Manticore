@@ -168,8 +168,38 @@ def predict(
 ) -> Predictions:
     """Run ``model`` over the items. With ``player_override`` every position is scored as
     that player id instead of the one it was played with."""
-    model.eval()
-    dataset = SplitPositions(items, batch_size, model.shape.history_plies)
+    return predict_models(
+        [model],
+        device,
+        items,
+        batch_size=batch_size,
+        workers=workers,
+        player_override=player_override,
+        progress=progress,
+    )[0]
+
+
+@torch.inference_mode()
+def predict_models(
+    models: Sequence[HumanNet],
+    device: torch.device,
+    items: Sequence[Item],
+    *,
+    batch_size: int = 1024,
+    workers: int = 2,
+    player_override: int | None = None,
+    progress: Callable[[int, float], None] | None = None,
+) -> list[Predictions]:
+    """Run several models over the same positions in one pass (positions are read and
+    their legal moves worked out once). The models must agree on ``history_plies``."""
+    if not models:
+        raise ValueError("no models to run")
+    history = {m.shape.history_plies for m in models}
+    if len(history) != 1:
+        raise ValueError("the models use different history lengths")
+    for model in models:
+        model.eval()
+    dataset = SplitPositions(items, batch_size, history.pop())
     if workers:
         loader = DataLoader(
             dataset,
@@ -181,7 +211,9 @@ def predict(
     else:
         loader = DataLoader(dataset, batch_size=None)
     keys = ("source", "player", "rating", "ply", "material", "result")
-    out: dict[str, list[np.ndarray]] = {k: [] for k in (*keys, "top1", "top3", "nll", "wdl")}
+    outs: list[dict[str, list[np.ndarray]]] = [
+        {k: [] for k in (*keys, "top1", "top3", "nll", "wdl")} for _ in models
+    ]
     started, seen = time.monotonic(), 0
     for batch in loader:
         planes = batch["planes"].to(device)
@@ -190,20 +222,26 @@ def predict(
         player = batch["player"]
         if player_override is not None:
             player = torch.full_like(player, player_override)
-        logits, value = model(planes, player.to(device), batch["rating"].to(device))
-        masked = masked_logits(logits.float(), legal)
-        top = masked.topk(3, dim=1).indices
-        logp = torch.log_softmax(masked, dim=1).gather(1, move[:, None]).squeeze(1)
-        out["top1"].append((top[:, 0] == move).cpu().numpy())
-        out["top3"].append((top == move[:, None]).any(1).cpu().numpy())
-        out["nll"].append((-logp).cpu().numpy().astype(np.float32))
-        out["wdl"].append(torch.softmax(value.float(), dim=1).cpu().numpy().astype(np.float32))
-        for k in keys:
-            dtype = np.int32 if k in ("player", "ply", "material") else np.int8
-            out[k].append(batch[k].numpy().astype(dtype))
+        player = player.to(device)
+        rating = batch["rating"].to(device)
+        labels = {
+            k: batch[k].numpy().astype(np.int32 if k in ("player", "ply", "material") else np.int8)
+            for k in keys
+        }
+        for model, out in zip(models, outs, strict=True):
+            logits, value = model(planes, player, rating)
+            masked = masked_logits(logits.float(), legal)
+            top = masked.topk(3, dim=1).indices
+            logp = torch.log_softmax(masked, dim=1).gather(1, move[:, None]).squeeze(1)
+            out["top1"].append((top[:, 0] == move).cpu().numpy())
+            out["top3"].append((top == move[:, None]).any(1).cpu().numpy())
+            out["nll"].append((-logp).cpu().numpy().astype(np.float32))
+            out["wdl"].append(torch.softmax(value.float(), dim=1).cpu().numpy().astype(np.float32))
+            for k in keys:
+                out[k].append(labels[k])
         seen += len(move)
         if progress is not None:
             progress(seen, time.monotonic() - started)
     if not seen:
         raise ValueError("no test positions to evaluate")
-    return Predictions(**{k: np.concatenate(v) for k, v in out.items()})
+    return [Predictions(**{k: np.concatenate(v) for k, v in out.items()}) for out in outs]

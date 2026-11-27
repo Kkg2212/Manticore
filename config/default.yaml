@@ -77,9 +77,26 @@ search:
   max_tree_nodes: 1000000 # the search stops growing the tree here (about 1.5 GB)
   move_overhead_ms: 30    # time held back per move for GUI/network lag
 
-cycle: {min_new_positions: 200000, new_fraction: 0.3, keep_checkpoints: 5}
+cycle:
+  min_new_positions: 200000  # new training positions needed before a fine-tune
+  new_fraction: 0.3          # share of each fine-tune batch from data the best model never saw
+  keep_checkpoints: 5        # cycle fine-tune runs kept; promoted models are never deleted
+  # ingested by `humannet cycle`; lichess_dump only streams the months in ingest.dump.months
+  # and local re-reads data/import
+  sources: [chesscom, lichess_elite, lichess_top, lichess_dump]
+  steps: 10000               # longest fine-tune
+  new_epochs: 2              # passes over the new positions, which shortens small fine-tunes
+  replay_weights: {}         # source weights for the replayed part, {} = data.source_weights
 
-gate: {max_regression_pp: 0.3, sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600}, movetime_ms: 200}
+gate:
+  max_regression_pp: 0.3     # largest top-1 drop allowed on any source's test set
+  sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600}
+  movetime_ms: 200
+  max_positions: 0           # test positions per source for the move-match check, 0 = all
+  smoke_positions: 30        # random positions the legality smoke test searches
+  smoke_nodes: 64
+  parity_positions: 256      # ONNX export check on promotion
+  parity_tolerance: 1.0e-3   # largest allowed logit difference between ONNX and PyTorch
 
 eval:
   max_positions: 0        # test positions per source for move-match/calibration, 0 = all

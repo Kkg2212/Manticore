@@ -2,7 +2,8 @@
 
 ``pretrain`` starts from random weights; ``finetune`` starts from a checkpoint (by default
 ``models/best/model.pt``) with the lower ``finetune_lr``. Both read the train shards with
-the configured source weights; mixing new and replayed data comes with the cycle.
+the configured source weights, unless a :class:`~humannet.train.replay.ReplayPlan` says how
+to mix new and replayed data (that is what ``humannet cycle`` does).
 
 Training is split into segments that end at each checkpoint. Every segment restarts the
 data stream from the saved per-source cursor, so ``--resume`` from a checkpoint replays
@@ -43,6 +44,7 @@ from humannet.prep.dataset import (
 )
 from humannet.prep.shards import SOURCE_IDS, manifest_entries, manifest_hash
 from humannet.train.metrics import MetricsLog, compute_losses, policy_nll, topk_correct
+from humannet.train.replay import ReplayPlan, plan_from_payload
 
 log = logging.getLogger(__name__)
 
@@ -318,11 +320,14 @@ def train(
     init: Path | None = None,
     shards_root: Path | None = None,
     checkpoint_root: Path | None = None,
+    replay: ReplayPlan | None = None,
 ) -> TrainResult:
     """Run (or resume) a training run and return where its outputs went.
 
     ``shards_root`` and ``checkpoint_root`` default to ``data/shards`` and
-    ``models/checkpoints``; smoke runs keep both inside their run directory.
+    ``models/checkpoints``; smoke runs keep both inside their run directory. ``replay``
+    replaces the plain source weights with a new/replayed mix; a resumed run gets its plan
+    back from the checkpoint.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
@@ -360,6 +365,8 @@ def train(
         log.warning("the shard set changed since this checkpoint; data order will differ")
 
     total_steps = steps or (payload["total_steps"] if payload else cfg.train.steps)
+    if payload and payload.get("replay"):
+        replay = plan_from_payload(shards_root, entries, payload["replay"])
     weights = dict(cfg.data.source_weights)
     if smoke:
         weights = {e.source: 1.0 for e in entries}
@@ -368,8 +375,10 @@ def train(
     torch.manual_seed(cfg.seed)
     model = HumanNet(shape)
     lr = cfg.train.lr if mode == "pretrain" else cfg.train.finetune_lr
+    init_path: Path | None = None
     if mode == "finetune" and payload is None:
-        start_from = init or (paths.best / "model.pt")
+        start_from = init or paths.best_model
+        init_path = Path(start_from)
         base, base_payload = load_model(start_from)
         if NetShape(**base_payload["shape"]) != shape:
             raise ValueError(f"{start_from} has a different network shape than the config")
@@ -403,6 +412,14 @@ def train(
     print(f"model: {params:,} parameters ({shape.blocks}x{shape.filters}, se={shape.se})")
 
     train_sources = group_shards(shards_root, entries, "train")
+    if replay is not None:
+        train_sources, weights = dict(replay.sources), dict(replay.weights)
+        log.info(
+            "replay mix: %.0f%% new data (%s new positions in %d shards), the rest replayed",
+            100 * replay.new_share,
+            f"{replay.new_positions:,}",
+            len(replay.new_shards),
+        )
     val_sources = group_shards(shards_root, entries, "val")
     val_set: FixedSample | None = None
     if val_sources:
@@ -433,6 +450,8 @@ def train(
             "cursor": dict(cursor),
             "best_top1": best_top1,
             "rng": _rng_state(),
+            "replay": replay.to_payload() if replay is not None else None,
+            "init": str(init_path) if init_path else (payload or {}).get("init"),
             "saved_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
 

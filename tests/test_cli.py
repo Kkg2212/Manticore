@@ -58,3 +58,31 @@ def test_eval_arguments() -> None:
     assert args.max_positions == 0 and args.model is None
     with pytest.raises(SystemExit):
         build_parser().parse_args(["eval", "everything"])
+
+
+def test_continuous_learning_arguments() -> None:
+    parser = build_parser()
+    args = parser.parse_args(["gate", "--candidate", "c.pt", "--promote"])
+    assert args.candidate.name == "c.pt" and args.promote and args.baseline is None
+    with pytest.raises(SystemExit):
+        parser.parse_args(["gate"])
+    args = parser.parse_args(["cycle", "--force", "--skip-ingest", "--set", "cycle.steps=10"])
+    assert args.force and args.skip_ingest and args.overrides == ["cycle.steps=10"]
+    assert not parser.parse_args(["cycle"]).force
+    args = parser.parse_args(["promote", "--model", "m.pt"])
+    assert args.model.name == "m.pt" and not args.force
+    args = parser.parse_args(["export", "--out", "x.onnx"])
+    assert args.model is None and args.out.name == "x.onnx"
+
+
+def test_promote_refuses_to_replace_a_best_model_without_force(
+    project, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from humannet.registry import Registry, save_registry
+
+    monkeypatch.setenv("HUMANNET_ROOT", str(project.root))
+    save_registry(project, Registry(versions=[{"version": 1, "name": "v0001"}], best="v0001"))
+    model = project.root / "m.pt"
+    model.write_bytes(b"")
+    assert main(["promote", "--model", str(model)]) == 2
+    assert "already the best model" in capsys.readouterr().err

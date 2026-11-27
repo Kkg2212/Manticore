@@ -141,10 +141,37 @@ def report(paths: Paths) -> str:
         sections.append("no ingest state yet (run `humannet ingest`)")
     sections.append(shard_summary(paths))
     sections.append(latest_run(paths))
-    if paths.registry.exists():
-        registry = json.loads(paths.registry.read_text(encoding="utf-8"))
-        latest = registry[-1] if registry else None
-        sections.append(f"\nlatest model: {json.dumps(latest, indent=1) if latest else 'none'}")
-    else:
-        sections.append("\nlatest model: none trained yet")
+    sections.append(model_summary(paths))
     return "\n".join(sections)
+
+
+def model_summary(paths: Paths) -> str:
+    """The promoted models, newest last, and the last cycle's outcome."""
+    from humannet.registry import load_registry
+
+    registry = load_registry(paths)
+    if not registry.versions:
+        return "\npromoted models: none yet (`humannet promote --model PATH` makes the first)"
+    rows = []
+    for e in registry.versions:
+        test = (e.get("metrics") or {}).get("test") or {}
+        val = (e.get("metrics") or {}).get("val") or {}
+        top1 = test.get("top1", val.get("top1"))
+        rows.append(
+            [
+                e["name"] + (" (best)" if e["name"] == registry.best else ""),
+                e.get("parent") or "-",
+                e.get("kind", "-"),
+                e.get("created_at", "-"),
+                "-" if top1 is None else f"{top1:.4f} ({'test' if 'top1' in test else 'val'})",
+                e.get("source", "-"),
+            ]
+        )
+    headers = ["version", "parent", "kind", "promoted", "top-1", "from"]
+    text = "\npromoted models\n" + format_table(headers, rows)
+    if paths.cycle_history.exists():
+        lines = paths.cycle_history.read_text(encoding="utf-8").splitlines()
+        if lines:
+            last = json.loads(lines[-1])
+            text += f"\nlast cycle: {last.get('summary') or last.get('status')}"
+    return text

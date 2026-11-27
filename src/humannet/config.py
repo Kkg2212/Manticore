@@ -188,11 +188,30 @@ class SearchConfig:
     move_overhead_ms: int = _bounded(30, ge=0)
 
 
+CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})
+
+
 @dataclass
 class CycleConfig:
+    """One continuous-learning cycle: ingest, prep, fine-tune on a replay mix, gate."""
+
     min_new_positions: int = _bounded(200_000, ge=0)
     new_fraction: float = _bounded(0.3, ge=0, le=1)
     keep_checkpoints: int = _bounded(5, ge=1)
+    sources: list[str] = field(
+        default_factory=lambda: ["chesscom", "lichess_elite", "lichess_top", "lichess_dump"]
+    )
+    steps: int = _bounded(10_000, ge=1)
+    new_epochs: float = _bounded(2.0, gt=0)
+    replay_weights: dict[str, float] = field(default_factory=dict)
+
+    def validate(self) -> None:
+        unknown = sorted(set(self.sources) - CYCLE_SOURCES)
+        if unknown:
+            raise ConfigError(f"unknown cycle source(s): {', '.join(unknown)}")
+        weights = self.replay_weights.values()
+        if self.replay_weights and (any(w < 0 for w in weights) or sum(weights) <= 0):
+            raise ConfigError("cycle.replay_weights must be non-negative with a positive sum")
 
 
 @dataclass
@@ -213,6 +232,11 @@ class GateConfig:
     max_regression_pp: float = _bounded(0.3, ge=0)
     sprt: SPRTConfig = field(default_factory=SPRTConfig)
     movetime_ms: int = _bounded(200, ge=1)
+    max_positions: int = _bounded(0, ge=0)
+    smoke_positions: int = _bounded(30, ge=1)
+    smoke_nodes: int = _bounded(64, ge=1)
+    parity_positions: int = _bounded(256, ge=1)
+    parity_tolerance: float = _bounded(1.0e-3, gt=0)
 
 
 @dataclass

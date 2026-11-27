@@ -154,6 +154,42 @@ def build_parser() -> argparse.ArgumentParser:
         "--sprt", action="store_true", help="stop a match once the SPRT (gate.sprt) decides"
     )
 
+    gate = sub.add_parser(
+        "gate", parents=[common], help="check a candidate against the current best model"
+    )
+    gate.add_argument("--candidate", type=Path, required=True, help="checkpoint to test")
+    gate.add_argument("--baseline", type=Path, help="model to beat (default models/best/model.pt)")
+    gate.add_argument("--run-id", help="output folder name under runs/ (default: timestamped)")
+    gate.add_argument("--promote", action="store_true", help="promote the candidate if it passes")
+    gate.add_argument("--workers", type=int, default=3, help="data loader processes")
+
+    cycle = sub.add_parser(
+        "cycle", parents=[common], help="ingest, prep, fine-tune, gate and promote (one cycle)"
+    )
+    cycle.add_argument(
+        "--force",
+        action="store_true",
+        help="fine-tune and gate even when fewer than cycle.min_new_positions arrived",
+    )
+    cycle.add_argument("--skip-ingest", action="store_true", help="use the games already stored")
+    cycle.add_argument("--workers", type=int, default=3, help="data loader processes")
+
+    promote = sub.add_parser(
+        "promote",
+        parents=[common],
+        help="make a checkpoint the best model without a gate (e.g. the first one)",
+    )
+    promote.add_argument("--model", type=Path, required=True, help="checkpoint to promote")
+    promote.add_argument(
+        "--force", action="store_true", help="replace an existing best model without a gate"
+    )
+
+    export = sub.add_parser("export", parents=[common], help="export a model to ONNX")
+    export.add_argument(
+        "--model", type=Path, help="checkpoint (default models/best/model.pt, else newest best.pt)"
+    )
+    export.add_argument("--out", type=Path, help="output file (default: next to the model)")
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -198,6 +234,100 @@ def _verify_players(paths: Paths) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps([asdict(c) for c in checks], indent=1), encoding="utf-8")
     print(f"\nreport written to {out}")
+    return 0
+
+
+def _engine_args(args: argparse.Namespace) -> list[str]:
+    """The --config/--set options again, for engine subprocesses."""
+    passthrough = [x for c in args.config for x in ("--config", str(c))]
+    return passthrough + [x for o in args.overrides for x in ("--set", o)]
+
+
+def _gate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
+    from humannet.cycle import baseline_window, promote_model
+    from humannet.eval.common import new_run_dir
+    from humannet.eval.gate import run_gate
+    from humannet.registry import load_registry, relative
+
+    log = logging.getLogger("humannet.gate").info
+    if not args.candidate.is_file():
+        print(f"no such file: {args.candidate}", file=sys.stderr)
+        return 2
+    baseline = args.baseline or paths.best_model
+    if not baseline.is_file():
+        print(
+            "no baseline: promote a first model with `humannet promote --model PATH` "
+            "or pass --baseline",
+            file=sys.stderr,
+        )
+        return 2
+    best = load_registry(paths).best
+    name = f"Best {best}" if args.baseline is None and best else "Baseline"
+    run_dir = new_run_dir(paths, "gate", args.run_id)
+    report = run_gate(
+        cfg,
+        paths,
+        args.candidate,
+        baseline,
+        run_dir,
+        baseline_name=name,
+        engine_args=_engine_args(args),
+        workers=args.workers,
+        log=log,
+    )
+    print(f"\n{report.summary()}\nreport: {run_dir / 'gate.md'}")
+    if args.promote and report.passed:
+        shards, digest, _note = baseline_window(paths, args.candidate)
+        entry = promote_model(
+            cfg,
+            paths,
+            args.candidate,
+            kind="gate",
+            train_shards=shards,
+            manifest_hash=digest,
+            gate={
+                "passed": True,
+                "report": relative(paths, run_dir / "gate.json"),
+                "summary": report.summary(),
+            },
+            metrics=report.candidate_metrics,
+            log=log,
+        )
+        print(f"promoted as {entry['name']}")
+    return 0 if report.passed else 1
+
+
+def _promote(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
+    from humannet.cycle import baseline_window, promote_model
+    from humannet.registry import load_registry
+
+    if not args.model.is_file():
+        print(f"no such file: {args.model}", file=sys.stderr)
+        return 2
+    registry = load_registry(paths)
+    if registry.best and not args.force:
+        print(
+            f"{registry.best} is already the best model; use `humannet gate --candidate "
+            "PATH --promote`, or --force to replace it without a gate",
+            file=sys.stderr,
+        )
+        return 2
+    shards, digest, note = baseline_window(paths, args.model)
+    log = logging.getLogger("humannet.promote").info
+    log("data window: %s train shards (%s)", f"{len(shards):,}", note)
+    entry = promote_model(
+        cfg,
+        paths,
+        args.model,
+        kind="manual",
+        train_shards=shards,
+        manifest_hash=digest,
+        gate={"passed": None, "note": "promoted by hand, no gate"},
+        data={"note": note},
+        log=log,
+    )
+    print(f"promoted {args.model} as {entry['name']} (models/best/ now holds it)")
+    print(entry["onnx_parity"])
     return 0
 
 
@@ -276,8 +406,7 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
         max_plies=ev.opening_max_plies,
     )
     save_openings(run_dir / "openings.json", openings)
-    passthrough = [x for c in args.config for x in ("--config", str(c))]
-    passthrough += [x for o in args.overrides for x in ("--set", o)]
+    passthrough = _engine_args(args)
     name = "HumanNet" + (" HumanMode" if args.human else "")
     if args.player != "generic":
         name += f" ({args.player})"
@@ -404,6 +533,45 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "eval":
         _setup_logging(paths)
         return _evaluate(args, cfg, paths)
+    elif args.command == "gate":
+        _setup_logging(paths)
+        return _gate(args, cfg, paths)
+    elif args.command == "cycle":
+        from humannet.cycle import run_cycle
+
+        _setup_logging(paths)
+        result = run_cycle(
+            cfg,
+            paths,
+            force=args.force,
+            skip_ingest=args.skip_ingest,
+            engine_args=_engine_args(args),
+            workers=args.workers,
+            log=logging.getLogger("humannet.cycle").info,
+        )
+        print(f"\n{result.summary}")
+        return 0 if result.ok else 1
+    elif args.command == "promote":
+        _setup_logging(paths)
+        paths.ensure_dirs()
+        return _promote(args, cfg, paths)
+    elif args.command == "export":
+        from humannet.eval.common import resolve_model
+        from humannet.model.checkpoint import is_trusted
+        from humannet.model.export import export_model
+
+        model = resolve_model(paths, args.model)
+        result = export_model(
+            model,
+            args.out,
+            paths=paths,
+            positions=cfg.gate.parity_positions,
+            tolerance=cfg.gate.parity_tolerance,
+            seed=cfg.seed,
+            safe=not is_trusted(model, paths),
+        )
+        print(f"wrote {result.path}\n{result.describe()}")
+        return 0 if result.ok else 1
     elif args.command == "verify-players":
         _setup_logging(paths)
         return _verify_players(paths)
