@@ -38,9 +38,7 @@ OPENINGS = [
 
 
 def tiny(model: Path, name: str) -> EngineSpec:
-    return humannet_spec(
-        model, name=name, human=True, temperature=1.0, extra_args=["--set", "device=cpu"]
-    )
+    return humannet_spec(model, name=name, nodes=8, extra_args=["--set", "device=cpu"])
 
 
 def broken(mode: str) -> EngineSpec:

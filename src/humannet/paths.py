@@ -82,6 +82,11 @@ class Paths:
         return self.root / "data"
 
     @property
+    def syzygy(self) -> Path:
+        """Syzygy endgame tablebases (``search.syzygy_path: auto``)."""
+        return self.data / "syzygy"
+
+    @property
     def raw(self) -> Path:
         return self.data / "raw"
 

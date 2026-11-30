@@ -206,6 +206,9 @@ class SearchConfig:
     max_tree_nodes: int = _bounded(1_000_000, ge=1)
     move_overhead_ms: int = _bounded(30, ge=0)
     backend: Literal["auto", "torch", "coreml"] = "auto"
+    draw_score: float = _bounded(0.15, ge=0, le=1)
+    twofold_draw: bool = True
+    syzygy_path: str = "auto"
 
 
 CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})
@@ -303,7 +306,6 @@ class BenchConfig:
 class BookConfig:
     """Opening book built from the train shards (see :mod:`humannet.engine.book`)."""
 
-    enabled: bool = False  # default of the UCI OwnBook option (search mode only)
     max_ply: int = _bounded(24, ge=1)
     min_games: int = _bounded(50, ge=1)
     min_move_games: int = _bounded(20, ge=1)

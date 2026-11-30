@@ -1,4 +1,4 @@
-"""PUCT search: legal moves, mates, game ends, tree reuse, caching, players, sampling."""
+"""PUCT search: legal moves, mates, game ends, tree reuse, caching and time limits."""
 
 from __future__ import annotations
 
@@ -12,14 +12,12 @@ import numpy as np
 import pytest
 import torch
 
-from humannet.engine.evaluator import Evaluator
+from humannet.engine.evaluator import Evaluation, Evaluator
 from humannet.engine.mcts import (
     MCTS,
     Node,
     SearchLimits,
     legal_moves,
-    pick_move,
-    policy_choice,
     terminal_value,
     wdl_from_q,
     wdl_permille,
@@ -170,14 +168,6 @@ def test_c_puct_grows_with_visits(evaluator) -> None:
     check_tree(growing.root)
 
 
-def test_player_change_resets_the_tree(evaluator) -> None:
-    mcts = MCTS(evaluator, batch=8)
-    board = chess.Board()
-    mcts.search(board, SearchLimits(nodes=50))
-    mcts.player = 1
-    assert mcts.search(board, SearchLimits(nodes=60)).tree_reused == 0
-
-
 def test_transpositions_share_cached_evaluations(evaluator) -> None:
     evaluator.clear()
     a, b = chess.Board(), chess.Board()
@@ -190,24 +180,6 @@ def test_transpositions_share_cached_evaluations(evaluator) -> None:
     assert second is first
     assert (evaluator.hits, evaluator.misses) == (1, 1)
     assert evaluator.key(a, 0) != evaluator.key(a, 1)
-
-
-def test_player_id_only_on_the_engines_side(evaluator, monkeypatch) -> None:
-    from humannet.prep.encode import PlaneLayout
-
-    stm = PlaneLayout(0).stm
-    seen: list[tuple[int, bool]] = []
-    run_all = evaluator._run_all
-
-    def spy(planes, players):
-        seen.extend((p, bool(x[stm, 0, 0])) for x, p in zip(planes, players, strict=True))
-        return run_all(planes, players)
-
-    monkeypatch.setattr(evaluator, "_run_all", spy)
-    evaluator.clear()
-    MCTS(evaluator, batch=8, player=3).search(chess.Board(), SearchLimits(nodes=120))
-    assert {p for p, turn in seen if turn == chess.WHITE} == {3}
-    assert {p for p, turn in seen if turn == chess.BLACK} == {0}
 
 
 def test_values_come_from_the_generic_player(evaluator) -> None:
@@ -263,27 +235,36 @@ def test_time_limit_and_searchmoves(evaluator) -> None:
     assert [line.move.uci() for line in result.lines] == ["a2a3"]
 
 
-def test_pick_move_and_policy_sampling(evaluator) -> None:
-    board = chess.Board()
-    result = MCTS(evaluator, batch=8).search(board, SearchLimits(nodes=200))
-    rng = random.Random(1)
-    assert pick_move(result, 0.0, rng) is result.lines[0]
-    sampled = {pick_move(result, 2.0, rng).move for _ in range(200)}
-    assert len(sampled) > 1 and sampled <= {line.move for line in result.lines if line.visits}
+def _root(visits: list[float], values: list[float]) -> Node:
+    moves = list(chess.Board().legal_moves)[: len(visits)]
+    k = len(moves)
+    node = Node(moves, Evaluation(np.full(k, 1 / k, dtype=np.float32), np.array([0.3, 0.4, 0.3])))
+    node.N = np.array(visits, dtype=np.float64)
+    node.W = np.array(values, dtype=np.float64)
+    return node
 
-    greedy = policy_choice(evaluator, board, 0, 0.0, rng)
-    assert greedy is not None
-    assert greedy.move == greedy.moves[int(np.argmax(greedy.priors))]
-    counts: dict[chess.Move, int] = {}
-    for _ in range(3000):
-        move = policy_choice(evaluator, board, 0, 1.0, rng).move
-        counts[move] = counts.get(move, 0) + 1
-    expected = dict(zip(greedy.moves, greedy.priors.tolist(), strict=True))
-    for move, n in counts.items():
-        assert abs(n / 3000 - expected[move]) < 0.03
-    assert (
-        policy_choice(evaluator, chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), 0, 1, rng) is None
-    )
+
+def test_unsettled_root() -> None:
+    assert MCTS.unsettled(_root([10, 7, 0], [1, 1, 0]))  # a close race in visits
+    assert MCTS.unsettled(_root([10, 3, 0], [1, 0.6, 0]))  # the runner-up averages better
+    assert not MCTS.unsettled(_root([10, 2, 0], [5, 1, 0]))
+    assert not MCTS.unsettled(_root([10, 0, 0], [5, 0, 0]))
+    assert not MCTS.unsettled(_root([10, 7, 0], [1, 1, 0]), np.array([True, False, True]))
+
+
+@pytest.mark.parametrize("unsettled", [False, True])
+def test_soft_deadline_runs_on_while_unsettled(evaluator, monkeypatch, unsettled: bool) -> None:
+    monkeypatch.setattr(MCTS, "unsettled", staticmethod(lambda root, mask=None: unsettled))
+    monkeypatch.setattr(MCTS, "_decided", lambda *args: False)
+    started = time.monotonic()
+    limits = SearchLimits(deadline=started + 0.1, hard_deadline=started + 0.6)
+    result = MCTS(evaluator, batch=8).search(chess.Board(), limits)
+    elapsed = time.monotonic() - started
+    assert result.best is not None
+    if unsettled:
+        assert 0.5 <= elapsed < 1.5  # ran to the hard deadline, not past it
+    else:
+        assert elapsed < 0.4  # stopped at the soft one
 
 
 def test_score_conversions() -> None:

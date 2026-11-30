@@ -147,9 +147,14 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument(
         "--opponent", default="bench", help="`match` opponent: bench (default) or a checkpoint"
     )
-    evaluate.add_argument("--human", action="store_true", help="play in HumanMode (policy only)")
-    evaluate.add_argument("--temperature", type=float, default=0.0)
-    evaluate.add_argument("--player", default="generic", help="player id to play as")
+    evaluate.add_argument(
+        "--opponent-set",
+        action="append",
+        default=[],
+        metavar="K=V",
+        help="extra override for a checkpoint opponent only, e.g. search.draw_score=0 "
+        "(repeatable; with --opponent set to the same model this A/B-tests a setting)",
+    )
     evaluate.add_argument(
         "--sprt", action="store_true", help="stop a match once the SPRT (gate.sprt) decides"
     )
@@ -448,18 +453,8 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
     )
     save_openings(run_dir / "openings.json", openings)
     passthrough = _engine_args(args)
-    name = "HumanNet" + (" HumanMode" if args.human else "")
-    if args.player != "generic":
-        name += f" ({args.player})"
-    settings = {
-        "movetime_ms": movetime,
-        "nodes": args.nodes,
-        "human": args.human,
-        "temperature": args.temperature,
-        "player": args.player,
-        "extra_args": passthrough,
-    }
-    candidate = humannet_spec(model, name=name, **settings)
+    settings = {"movetime_ms": movetime, "nodes": args.nodes, "extra_args": passthrough}
+    candidate = humannet_spec(model, name="HumanNet", **settings)
     if args.what == "ladder":
         summary = run_ladder(
             candidate,
@@ -479,7 +474,10 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
         elo = ev.match_elo if args.elo is None else args.elo
         opponent = bench_spec(paths, cfg.bench, movetime_ms=movetime, elo=elo or None)
     else:
-        opponent = humannet_spec(Path(args.opponent), name="HumanNet opponent", **settings)
+        extra = [*passthrough, *(x for o in args.opponent_set for x in ("--set", o))]
+        opponent = humannet_spec(
+            Path(args.opponent), name="HumanNet opponent", **{**settings, "extra_args": extra}
+        )
     sprt = SPRT(**asdict(cfg.gate.sprt)) if args.sprt else None
     match = run_match(
         candidate,

@@ -18,7 +18,6 @@ from humannet.engine.uci import (
     UciEngine,
     parse_go,
     parse_position,
-    time_budget_ms,
 )
 from humannet.paths import get_paths
 from uci_helpers import UciProcess
@@ -36,8 +35,6 @@ def engine_argv(model: Path) -> list[str]:
         str(model),
         "--set",
         "device=cpu",
-        "--seed",
-        "1",
     ]
 
 
@@ -82,10 +79,7 @@ def test_handshake_lists_the_options(uci: UciProcess) -> None:
     lines = uci.wait_for(lambda line: line == "uciok", deadline)
     assert lines[0].startswith("id name HumanNet")
     names = {line.split()[2] for line in lines if line.startswith("option name")}
-    expected = {"Nodes", "Player", "Temperature", "HumanMode", "MultiPV", "Threads", "ModelPath"}
-    assert expected <= names
-    player = next(line for line in lines if line.startswith("option name Player"))
-    assert "var generic" in player and "var carlsen" in player
+    assert names == {"MultiPV", "Threads", "ModelPath", "MoveOverhead", "UCI_ShowWDL", "SyzygyPath"}
     uci.send("isready")
     lines = uci.wait_for(lambda line: line == "readyok", deadline)
     assert lines == ["readyok"]
@@ -157,23 +151,18 @@ def test_ponder_waits_for_ponderhit(uci: UciProcess) -> None:
     assert chess.Move.from_uci(move) in board.legal_moves
 
 
-def test_human_mode_player_and_multipv(uci: UciProcess) -> None:
+def test_removed_options_are_ignored_and_multipv(uci: UciProcess) -> None:
     deadline = time.monotonic() + TIMEOUT
     uci.send(
         "setoption name HumanMode value true",
         "setoption name Player value carlsen",
-        "setoption name Temperature value 1",
+        "setoption name Nodes value 1",
         "position startpos",
-        "go",
-    )
-    move, lines = bestmove(uci, deadline)
-    assert chess.Move.from_uci(move) in chess.Board().legal_moves
-    assert any(line.startswith("info string policy") for line in lines)
-    assert any("nodes 1 " in line for line in lines)
-    uci.send(
-        "setoption name HumanMode value false", "setoption name MultiPV value 3", "go nodes 200"
+        "setoption name MultiPV value 3",
+        "go nodes 200",
     )
     _, lines = bestmove(uci, deadline)
+    assert not any(line.startswith("info string error") for line in lines)
     final = [line for line in lines if line.startswith("info depth")][-3:]
     assert [line.split(" multipv ")[1].split()[0] for line in final] == ["1", "2", "3"]
 
@@ -183,16 +172,13 @@ def test_bad_input_is_reported_not_fatal(uci: UciProcess) -> None:
     uci.send(
         "position startpos moves e2e5",
         "setoption name NoSuchOption value 3",
-        "setoption name Player value nobody",
+        "setoption name MultiPV value lots",
         "frobnicate",
         "isready",
     )
     lines = uci.wait_for(lambda line: line == "readyok", deadline)
     errors = [line for line in lines if line.startswith("info string error")]
     assert len(errors) == 2
-    uci.send("setoption name Temperature value nan", "isready")
-    lines = uci.wait_for(lambda line: line == "readyok", deadline)
-    assert any("Temperature must be" in line for line in lines)
     uci.send("position fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", "go nodes 10")
     move, _ = bestmove(uci, deadline)
     assert move == "(none)"
@@ -242,8 +228,8 @@ def test_python_chess_can_play_and_analyse(tiny_model_path) -> None:
         infos = eng.analyse(board, chess.engine.Limit(nodes=150), multipv=3)
         assert len(infos) == 3
         assert all("score" in info and "wdl" in info and info["pv"] for info in infos)
-        eng.configure({"HumanMode": True})
-        assert eng.play(board, chess.engine.Limit(nodes=1)).move in board.legal_moves
+        clock = chess.engine.Limit(white_clock=5, black_clock=5, white_inc=0.1, black_inc=0.1)
+        assert eng.play(board, clock).move in board.legal_moves
 
 
 def test_parse_helpers() -> None:
@@ -261,21 +247,70 @@ def test_parse_helpers() -> None:
         parse_position("startpos moves e2e5".split())
 
 
-def test_time_budget() -> None:
-    assert time_budget_ms(60_000, 0, overhead_ms=0) == pytest.approx(2000)
-    assert time_budget_ms(60_000, 1000, overhead_ms=30) == pytest.approx(2000 + 800 - 30)
-    assert time_budget_ms(1000, 5000, overhead_ms=30) == pytest.approx(0.8 * 970 - 30)
-    assert time_budget_ms(10_000, 0, movestogo=1, overhead_ms=0) == pytest.approx(5000)
-    assert time_budget_ms(5, 0) == 10.0
+def _engine(**overrides: str) -> UciEngine:
+    cfg = load_config(overrides=[f"{k}={v}" for k, v in overrides.items()])
+    return UciEngine(cfg, get_paths(), model_path=None, out=io.StringIO())
+
+
+def test_clock_searches_are_planned_not_capped() -> None:
+    engine = _engine(**{"search.nodes": "400"})
+    board = parse_position("startpos moves e2e4 e7e5 g1f3 b8c6 f1b5 a7a6".split())
+    params = {"wtime": 60_000, "btime": 60_000}
+    engine._track_game(params, board)
+    started = time.monotonic()
+    limits, note = engine._limits_for(params, board)
+    assert limits.nodes is None and not limits.infinite  # time decides, not a node count
+    assert limits.deadline is not None and limits.hard_deadline is not None
+    soft, hard = limits.deadline - started, limits.hard_deadline - started
+    assert 0.5 < soft < 2.0 and soft < hard <= 0.2 * 60
+    assert note.startswith("info string thinking")
+    # nearly out of time: a quick search capped at search.nodes, as before
+    low = {"wtime": 1500, "btime": 20_000}
+    engine._track_game(low, board)
+    limits, note = engine._limits_for(low, board)
+    assert limits.nodes == 400 and limits.hard_deadline - time.monotonic() < 0.1
+    assert "low on time" in note
+    # black to move reads btime and binc
+    board.push_uci("b5a4")
+    limits, _ = engine._limits_for({"wtime": 1500, "btime": 20_000, "binc": 1000}, board)
+    assert limits.nodes is None
+
+
+def test_the_game_clock_resets_with_a_new_game() -> None:
+    engine = _engine()
+    later = parse_position("startpos moves e2e4 e7e5 g1f3".split())
+    engine._track_game({"wtime": 180_000, "btime": 175_000}, later)
+    assert engine._clock_base == 180_000
+    engine._track_game({"wtime": 60_000, "btime": 60_000}, chess.Board())  # fewer plies
+    assert engine._clock_base == 60_000
+    engine._track_game({"wtime": 50_000, "btime": 59_000}, later)
+    assert engine._clock_base == 60_000
+    engine.handle("ucinewgame")
+    assert engine._clock_base == 0
+
+
+def test_clock_game_sends_the_plan(uci: UciProcess) -> None:
+    deadline = time.monotonic() + TIMEOUT
+    uci.send("uci", "isready")
+    uci.wait_for(lambda line: line == "readyok", deadline)
+    started = time.monotonic()
+    uci.send("ucinewgame", "position startpos", "go wtime 20000 btime 20000 winc 0 binc 0")
+    move, lines = bestmove(uci, deadline)
+    assert chess.Move.from_uci(move) in chess.Board().legal_moves
+    assert any(line.startswith("info string thinking") for line in lines)
+    assert time.monotonic() - started < 0.2 * 20 + 1.0
+    uci.send("position startpos", "go wtime 400 btime 20000")
+    _, lines = bestmove(uci, deadline)
+    assert any(line.startswith("info string low on time") for line in lines)
 
 
 def test_option_parsing() -> None:
-    spin = Option("Nodes", "spin", 400, 1, 1000)
-    assert spin.parse("5000") == 1000 and spin.parse("0") == 1
-    assert "min 1 max 1000" in spin.declaration()
-    check = Option("HumanMode", "check", False)
+    spin = Option("MultiPV", "spin", 1, 1, 500)
+    assert spin.parse("5000") == 500 and spin.parse("0") == 1
+    assert "min 1 max 500" in spin.declaration()
+    check = Option("UCI_ShowWDL", "check", False)
     assert check.parse("TRUE") is True and check.declaration().endswith("default false")
-    combo = Option("Player", "combo", "generic", choices=["generic", "carlsen"])
-    assert combo.parse("Carlsen") == "carlsen"
+    combo = Option("Style", "combo", "solid", choices=["solid", "sharp"])
+    assert combo.parse("Sharp") == "sharp"
     with pytest.raises(ValueError):
         combo.parse("nobody")

@@ -13,8 +13,10 @@ cannot make a sideline look best. Only popular moves are candidates (at least
 ``book.min_move_games`` games and ``book.min_share`` of the position's games): popularity
 among strong players is itself evidence that a move is sound.
 
-The engine plays the best candidate; with ``book.margin`` > 0 it picks among candidates
-within that much excess score of the best, weighted by games, for variety.
+:meth:`Book.choose` picks the best candidate; with ``book.margin`` > 0 it picks among
+candidates within that much excess score of the best, weighted by games, for variety.
+The engine itself doesn't play from the book (it tested about 50 Elo weaker than
+searching); ``humannet book probe`` shows what it holds for a position.
 
 Positions are keyed by a 64-bit hash of the shard record fields (pieces from the mover's
 side, side to move, castling rights, en-passant file), so transpositions share entries.

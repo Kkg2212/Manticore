@@ -286,12 +286,9 @@ def sprt_check(
         max_plies=ev.opening_max_plies,
     )
     movetime = cfg.gate.movetime_ms
-    # no opening book: the gate compares networks, and a shared book would hide differences
-    ours = humannet_spec(
-        candidate, name="Candidate", movetime_ms=movetime, extra_args=engine_args, book=False
-    )
+    ours = humannet_spec(candidate, name="Candidate", movetime_ms=movetime, extra_args=engine_args)
     theirs = humannet_spec(
-        baseline, name=baseline_name, movetime_ms=movetime, extra_args=engine_args, book=False
+        baseline, name=baseline_name, movetime_ms=movetime, extra_args=engine_args
     )
     match = run_match(
         ours,

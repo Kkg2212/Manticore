@@ -83,7 +83,7 @@ train:
   policy_result_weights: [1.0, 1.0, 1.0]  # policy-loss weight by the mover's result: loss, draw, win
 
 search:
-  nodes: 400
+  nodes: 400             # a bare `go`, and each move once nearly out of time
   c_puct: 1.2
   fpu_reduction: 0.25
   c_puct_factor: 0.0      # c grows as c_puct + factor * ln((N + c_puct_base) / c_puct_base); 0 = fixed
@@ -95,6 +95,11 @@ search:
   move_overhead_ms: 30    # time held back per move for GUI/network lag
   backend: auto           # network runtime for play: coreml (Apple GPU via ONNX Runtime),
                           # torch, or auto = coreml on Apple silicon, torch elsewhere
+  draw_score: 0.15        # contempt: a drawn game end costs the root side up to this much
+                          # (scaled by how much better it stands); 0 = draws at face value
+  twofold_draw: true      # a repetition of a position seen since the root counts as a draw
+  syzygy_path: auto       # Syzygy tablebase folder: auto = data/syzygy, "" = none, or a path
+                          # (relative to the project)
 
 cycle:
   min_new_positions: 200000  # new training positions needed before a fine-tune
@@ -141,7 +146,6 @@ bench: {node: node, threads: 1, hash_mb: 16}
 # Opening book from the train shards' first max_ply plies (`humannet book build`). Moves are
 # ranked by points scored minus what the players' ratings predicted, shrunk by prior_games.
 book:
-  enabled: false        # default of the UCI OwnBook option; search mode only, never HumanMode
   max_ply: 24           # plies counted, and the last ply the book answers
   min_games: 50         # games through a position before the book answers there
   min_move_games: 20    # games a move needs to be a candidate ...

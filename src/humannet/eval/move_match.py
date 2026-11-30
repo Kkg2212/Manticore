@@ -129,7 +129,6 @@ def search_sample(
     for i, rec in enumerate(records):
         board = record_to_board(rec)
         played = int(rec["move"])
-        mcts.player = int(rec["player"])
         mcts.reset()
         result = mcts.search(board, SearchLimits(nodes=nodes))
         playouts += result.playouts

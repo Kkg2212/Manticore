@@ -1,8 +1,7 @@
-"""Opening book: keys, building from shards, move choice and the UCI OwnBook option."""
+"""Opening book: keys, building from shards and move choice."""
 
 from __future__ import annotations
 
-import io
 import random
 from pathlib import Path
 
@@ -10,7 +9,7 @@ import chess
 import numpy as np
 import pytest
 
-from humannet.config import BookConfig, load_config
+from humannet.config import BookConfig
 from humannet.engine.book import (
     START_KEY,
     Book,
@@ -19,8 +18,6 @@ from humannet.engine.book import (
     expected_score,
     record_keys,
 )
-from humannet.engine.uci import UciEngine
-from humannet.paths import Paths
 from humannet.prep.encode import encode_record
 from humannet.prep.moves import move_to_index
 from humannet.prep.shards import load_manifest, load_shard, manifest_entries
@@ -158,41 +155,3 @@ def test_build_counts_train_games_only(tmp_path: Path) -> None:
     assert book.meta["max_ply"] == 6
     # every stored move is legal in its position, and points stay within [0, games]
     assert np.all(book.points <= book.games) and np.all(book.points >= 0)
-
-
-def _engine(tmp_path: Path, model: Path, book: Book | None, **overrides: str) -> io.StringIO:
-    paths = Paths(tmp_path)
-    if book is not None:
-        book.save(paths.book)
-    out = io.StringIO()
-    cfg = load_config(overrides=[f"book.{k}={v}" for k, v in overrides.items()])
-    engine = UciEngine(cfg, paths, model_path=model, out=out, seed=1)
-    engine.run(["position startpos", "go nodes 8", "quit"])
-    return out
-
-
-def test_uci_plays_book_moves(tmp_path: Path, tiny_model_path) -> None:
-    book = _book(STATS)
-    loose = {"enabled": "true", "min_games": "1", "min_move_games": "1", "prior_games": "1000"}
-    text = _engine(tmp_path, tiny_model_path, book, **loose).getvalue()
-    assert "info string book e2e4 (1,000 games" in text
-    assert text.strip().endswith("bestmove e2e4")
-    # OwnBook off (the default) or no book file: a normal search
-    text = _engine(tmp_path / "off", tiny_model_path, book).getvalue()
-    assert "info string book" not in text and "bestmove" in text
-    text = _engine(tmp_path / "none", tiny_model_path, None, enabled="true").getvalue()
-    assert "info string book" not in text and "bestmove" in text
-
-
-def test_uci_book_is_not_used_in_human_mode(tmp_path: Path, tiny_model_path) -> None:
-    paths = Paths(tmp_path)
-    _book(STATS).save(paths.book)
-    out = io.StringIO()
-    cfg = load_config(overrides=["book.enabled=true", "book.min_games=1", "book.min_move_games=1"])
-    engine = UciEngine(cfg, paths, model_path=tiny_model_path, out=out, seed=1)
-    engine.run(["setoption name HumanMode value true", "position startpos", "go", "quit"])
-    assert "info string book" not in out.getvalue()
-    out = io.StringIO()
-    engine = UciEngine(cfg, paths, model_path=tiny_model_path, out=out, seed=1)
-    engine.run(["setoption name OwnBook value false", "position startpos", "go nodes 4", "quit"])
-    assert "info string book" not in out.getvalue()

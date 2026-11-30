@@ -12,7 +12,7 @@ proves it's better.
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-MPS%20%7C%20CUDA%20%7C%20CPU-EE4C2C?logo=pytorch&logoColor=white)
 ![UCI](https://img.shields.io/badge/protocol-UCI-2b2b2b)
-![Tests](https://img.shields.io/badge/tests-442%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-478%20passing-2ea44f)
 ![Training data](https://img.shields.io/badge/training%20data-100%25%20human-8A2BE2)
 
 [Quick start](#-quick-start) •
@@ -37,13 +37,10 @@ That changes what you get:
 - **It predicts real moves.** Given a position from a game it has never seen, its first
   choice matches the grandmaster's actual move **56%** of the time, and the real move is in
   its top three **84%** of the time.
-- **It plays like a person.** Turn on `HumanMode` and it answers with pure intuition: one
-  glance at the board, no calculation. That's strong club-to-master chess, mistakes and all.
-- **It can think, too.** Switch search on and the same network plays around **2630** on
-  Stockfish's rating scale.
-- **It can imitate someone.** Ask it to play as Carlsen, Nakamura, Caruana,
-  Praggnanandhaa or Firouzja. (The style signal is still weak; see
-  [limitations](#-known-limitations).)
+- **It thinks with human instincts.** The network suggests the moves a strong human would
+  consider, and a search checks them. It plays around **2840** on Stockfish's rating scale.
+- **It manages its clock.** It plans each move's thinking time from both clocks, the
+  increment and the time control, and plays fast only when it is nearly out of time.
 
 > [!IMPORTANT]
 > **Human-only is a hard rule, and the tests enforce it.** Every training label (the move
@@ -63,7 +60,7 @@ git clone <repo-url> Engine && cd Engine
 uv python install 3.12
 uv sync
 cp .env.example .env          # optional: a lichess token and your own User-Agent
-uv run pytest -q              # 442 tests, about a minute
+uv run pytest -q              # 478 tests, about a minute
 ```
 
 Got a trained model? Point a chess GUI at `bin/humannet-uci` and play
@@ -89,7 +86,7 @@ flowchart LR
     C --> D["train<br/>ResNet policy + value"]
     D --> E["gate<br/>sanity · move-match · SPRT"]
     E -->|passes| F["models/best"]
-    F --> G["UCI engine<br/>MCTS or HumanMode"]
+    F --> G["UCI engine<br/>MCTS search"]
     F -. nightly cycle .-> B
 ```
 
@@ -147,7 +144,8 @@ A 10-block, 128-filter ResNet with squeeze-excitation (3.5M parameters):
   Illegal moves are masked out.
 - **Value head:** win / draw / loss for the side to move.
 - **Player embedding:** a learned 32-number fingerprint per elite player, added to the
-  trunk. Id 0 means "a generic strong human".
+  trunk during training. Id 0 means "a generic strong human", and that is how the engine
+  always plays.
 
 The loss is cross-entropy on the human's move plus half the cross-entropy on the game's
 result. AdamW, cosine schedule, bf16 on Apple's MPS. Training streams from disk and never
@@ -168,8 +166,19 @@ PUCT Monte Carlo tree search, the AlphaZero recipe. The policy suggests moves, t
 head judges positions, and visits pile up on the moves that hold up. Leaves are evaluated
 in batches of 32 on the GPU, with a transposition cache and tree reuse between moves.
 
-In **HumanMode** the search is skipped: the engine plays straight from the policy,
-optionally sampling with a temperature. That's the "plays like a human" setting.
+**Time management.** With a clock running, each move gets a thinking time based on:
+
+- its own time and increment, spread over the moves the game is still expected to last;
+- the opponent's clock: up to 41% more time per move when ahead on the clock, up to 29%
+  less when behind;
+- the time control: a reserve of 5% of the starting clock (1 to 10 seconds, less with an
+  increment). Once the clock is down to the reserve, the engine is nearly out of time and
+  plays almost at once, with a small search capped at `search.nodes`;
+- the move number: the first few moves get a little less time.
+
+At the planned time the search stops if the best move is settled. If it isn't, the search
+may run up to 4 times longer, but never past 20% of the clock. While searching it also
+works out the opponent's best replies, and that part of the tree is kept for the next move.
 
 </details>
 
@@ -214,16 +223,15 @@ there are more good options and more preparation behind them.
 
 ### How well does it play?
 
-Games against Stockfish 19 limited with `UCI_Elo`, 200 ms per move, 20 games per level in
-colour-swapped pairs:
+Games against Stockfish limited with `UCI_Elo`, 200 ms per move, 16 games per level in
+colour-swapped pairs (win / draw / loss, December 2026, with tablebases and draw avoidance):
 
-| Mode | vs 1500 | vs 2000 | vs 2500 | Estimated rating |
-|---|:---:|:---:|:---:|:---:|
-| **Search** | 20 / 0 / 0 | 17 / 3 / 0 | 13 / 4 / 3 | **≈ 2630** (2476–2783) |
-| **HumanMode** (no search) | 13 / 5 / 2 | 3 / 5 / 12 | 2 / 6 / 12 | **≈ 1904** (1776–2031) |
+| vs 2600 | vs 2900 | vs 3100 | Estimated rating |
+|:---:|:---:|:---:|:---:|
+| 11 / 2 / 3 | 2 / 11 / 3 | 0 / 6 / 10 | **≈ 2840** (2731–2957) |
 
-In a separate 20-game match against Stockfish at 2800 it drew 12 and lost 8. There were
-zero illegal moves and zero crashes across all 140 games.
+In separate 40-game matches it scored 84% against Stockfish at 2600 (72.5% before draw
+avoidance) and 37.5% at 2900. There were zero illegal moves and zero crashes in any game.
 
 > [!NOTE]
 > These ratings are on Stockfish's `UCI_Elo` scale, which is anchored to computer rating
@@ -249,30 +257,39 @@ against 0.609 for always guessing the average result.
 
 ### Engine options
 
+Like Stockfish, there is just one way to play: there are no modes or styles to choose.
+How long it thinks follows the clock. The options are the technical ones GUIs expect:
+
 | Option | Default | What it does |
 |---|---|---|
-| `HumanMode` | off | One network call per move, no search. Plays like a person |
-| `Temperature` | 0 | With HumanMode: 0 always plays the top move, 1 samples like a human would |
-| `Player` | generic | Play in the style of `carlsen`, `nakamura`, `caruana`, `praggnanandhaa` or `firouzja` |
-| `Nodes` | 400 | Search size per move. More is stronger and slower |
 | `MultiPV` | 1 | Show several candidate lines |
 | `UCI_ShowWDL` | on | Report win/draw/loss chances alongside the score |
 | `MoveOverhead` | 30 | Milliseconds held back per move for GUI or network lag |
 | `ModelPath` | best model | Play with a different checkpoint |
+| `SyzygyPath` | `data/syzygy` | Endgame tablebase folder; empty turns them off |
+| `Threads` | 1 | Accepted for GUI compatibility and ignored |
 
-> [!TIP]
-> **The most human setting:** `HumanMode` on, `Temperature` 1. Every move is sampled from
-> what strong humans actually play in that position, so it varies its openings, sets
-> practical problems, and sometimes blunders.
+**Endgame tablebases.** With Syzygy tables in `data/syzygy`, positions with 5 or fewer pieces
+are played perfectly: the search scores them exactly and, at the root, plays the quickest
+win. The 3-4-5 piece set (about 1 GB) comes from
+<https://tablebase.lichess.ovh/tables/standard/> (folders `3-4-5-wdl` and `3-4-5-dtz`). They
+are lookup tables, not training data: the network still only learns from human games.
+
+**Playing for a win.** When the engine stands better it steers away from repetitions,
+stalemates and drawn endgames (`search.draw_score`, 0.15 by default, scaled by how much
+better it is), and a repetition inside its search counts as a draw straight away
+(`search.twofold_draw`). When it stands worse it takes draws at their plain value.
 
 <details>
 <summary><b>Recipes: time controls, scores and a lichess BOT</b></summary>
 
 <br/>
 
-**Time controls.** `go wtime/btime/winc/binc` uses about 1/30 of the remaining time plus
-80% of the increment. `go movetime` and `go nodes` are exact. `go infinite` runs until
-`stop`.
+**Time controls.** With `go wtime/btime/winc/binc [movestogo]`, each move's time is
+planned as described under [how it works](#-how-it-works). In a 1+0 game that is about
+0.7 s for the first move and about 1.1 s from move 9 on. Near the reserve (3 s in a 1+0
+game) it plays almost at once. It prints its plan as an `info string` before each move.
+`go movetime` and `go nodes` are exact. `go infinite` runs until `stop`.
 
 **Scores.** The engine reports centipawns converted from its win/loss expectation `q`:
 `cp = 90 × tan(1.5637541897 × q)`. That gives 89 cp at q = 0.5 and 546 cp at q = 0.9.
@@ -283,8 +300,7 @@ against 0.609 for always guessing the average result.
 1. Create a **new** lichess account (upgrading to BOT is permanent and needs an account
    with no games played) and a token with the `bot:play` scope.
 2. In lichess-bot's `config.yml`, set the engine `dir` to this repo's `bin/`, `name` to
-   `humannet-uci` and `protocol` to `uci`. Engine options go under `uci_options`, e.g.
-   `HumanMode: true`.
+   `humannet-uci` and `protocol` to `uci`.
 3. Start lichess-bot. Your engine now accepts challenges as a BOT.
 
 </details>
@@ -417,7 +433,7 @@ each. Some you might change:
 | `data.source_weights` | see file | How often each source is sampled during training |
 | `model.blocks` / `model.filters` | 10 / 128 | Network size |
 | `train.batch_size` | 512 | Halved automatically if the GPU runs out of memory |
-| `search.nodes` | 400 | Default search size |
+| `search.nodes` | 400 | Search size for a bare `go`, and per move when nearly out of time |
 | `cycle.min_new_positions` | 200,000 | New training data needed before a fine-tune |
 | `cycle.new_fraction` | 0.3 | Share of new data in each fine-tune batch |
 | `gate.sprt.max_games` | 600 | Longest gate match |
@@ -441,12 +457,12 @@ Engine/
 │   ├── prep/               position encoding, move index, shards, streaming dataset
 │   ├── model/              the network, checkpoints, ONNX export
 │   ├── train/              training loop, metrics, replay mixing
-│   ├── engine/             MCTS, batched evaluator, UCI front-end
+│   ├── engine/             MCTS, batched evaluator, time management, UCI front-end
 │   ├── eval/               move-match, calibration, matches, SPRT, ladder, gate
 │   ├── cycle.py            one continuous-learning round
 │   ├── registry.py         promoted model versions
 │   └── cli.py              the `humannet` command
-├── tests/                  442 tests (pytest)
+├── tests/                  478 tests (pytest)
 ├── data/                   games, shards, state DB         (gitignored)
 ├── models/                 checkpoints, versions, best     (gitignored)
 └── runs/                   logs, metrics, reports, PGNs    (gitignored)
@@ -480,10 +496,8 @@ The tests cover what matters most:
 
 ## ⚠️ Known limitations
 
-- **Player styles are faint.** Telling the network "you are Carlsen" changes its move
-  predictions by less than a point. The elite data is a small slice of the whole.
 - **The value head has selection bias.** It rates 1.b3 above 1.e4, because the strong
-  players who choose 1.b3 tend to win. In search mode it may open 1.b3 as White.
+  players who choose 1.b3 tend to win. It may open 1.b3 as White.
 - **It doesn't know the time control.** It overpredicts draws in online games (20% vs 14%)
   and underpredicts them over the board (27% vs 49%).
 - **The network is small.** At 3.5M parameters, accuracy had flattened by the end of
