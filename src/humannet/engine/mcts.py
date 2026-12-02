@@ -64,12 +64,21 @@ from humannet.config import SearchConfig
 from humannet.engine.evaluator import Evaluation, Evaluator
 from humannet.engine.tablebase import Tablebase
 
-# Shared Move objects; a fresh list of moves for every node would cost ~3 KB each.
-_MOVES: dict[chess.Move, chess.Move] = {}
+# Shared Move objects, keyed by from | to << 6 | promotion << 12 (cheaper to hash than a
+# Move); a fresh list of moves for every node would cost ~3 KB each.
+_MOVES: dict[int, chess.Move] = {}
 
 
 def legal_moves(board: chess.Board) -> list[chess.Move]:
-    return [_MOVES.setdefault(m, m) for m in board.legal_moves]
+    shared = _MOVES
+    out = []
+    for move in board.generate_legal_moves():
+        key = move.from_square | move.to_square << 6 | (move.promotion or 0) << 12
+        found = shared.get(key)
+        if found is None:
+            found = shared[key] = move
+        out.append(found)
+    return out
 
 
 def terminal_value(
@@ -245,7 +254,7 @@ class _Batch:
     paths: list[list[tuple[Node, int]]] = field(default_factory=list)
     parents: list[tuple[Node, int]] = field(default_factory=list)
     moves: list[list[chess.Move]] = field(default_factory=list)
-    planes: list[np.ndarray] = field(default_factory=list)
+    planes: list[np.ndarray | tuple] = field(default_factory=list)  # Evaluator.leaf_input
     players: list[int] = field(default_factory=list)
     turns: list[chess.Color] = field(default_factory=list)
     keys: list[Hashable] = field(default_factory=list)
@@ -507,13 +516,13 @@ class MCTS:
     def _select(self, node: Node, mask: np.ndarray | None) -> int:
         n = node.N
         visited = n > 0
-        fpu = node.q - self.fpu_reduction * math.sqrt(float(node.P[visited].sum()))
-        q = np.where(visited, node.W / np.maximum(n, 1.0), fpu)
-        c = self.exploration(node.n_total)
-        score = q + (c * math.sqrt(node.n_total + 1)) * node.P / (1.0 + n)
+        fpu = node.q - self.fpu_reduction * math.sqrt(float(node.P @ visited))
+        score = np.where(visited, node.W / np.maximum(n, 1.0), fpu)
+        c = self.c_puct if not self.c_puct_factor else self.exploration(node.n_total)
+        score += (c * math.sqrt(node.n_total + 1)) * node.P / (n + 1.0)
         if mask is not None:
             score[~mask] = -np.inf
-        return int(np.argmax(score))
+        return int(score.argmax())
 
     def _playouts(
         self, board: chess.Board, root: Node, want: int, mask: np.ndarray | None
@@ -593,7 +602,7 @@ class MCTS:
                         batch.paths.append(path)
                         batch.parents.append((node, i))
                         batch.moves.append(moves)
-                        batch.planes.append(evaluator.planes(board))
+                        batch.planes.append(evaluator.leaf_input(board, key))
                         batch.players.append(0)
                         batch.turns.append(board.turn)
                         batch.keys.append(key)

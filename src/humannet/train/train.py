@@ -45,6 +45,7 @@ from humannet.prep.dataset import (
 from humannet.prep.shards import SOURCE_IDS, manifest_entries, manifest_hash
 from humannet.train.metrics import MetricsLog, compute_losses, policy_nll, topk_correct
 from humannet.train.replay import ReplayPlan, plan_from_payload
+from humannet.train.sfdata import LabelDataset, holdout_batches, load_label_chunk, split_chunks
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +83,7 @@ def sample_options(cfg: Config, train: bool) -> SampleOptions:
     return SampleOptions(
         history_plies=cfg.data.history_plies,
         skip_plies=cfg.data.skip_plies,
+        min_rating=cfg.data.min_train_rating if train else 0,
         decided_weight=cfg.data.decided_weight if train else 1.0,
         decided_material=cfg.data.decided_material,
         player_dropout=cfg.train.player_dropout if train else 0.0,
@@ -225,6 +227,24 @@ class Trainer:
                 per[sid] = per[sid] + rows if sid in per else rows
         return _summarise(per, self.cfg.train.value_weight)
 
+    @torch.no_grad()
+    def evaluate_sf(self, batches: Iterable[Mapping[str, torch.Tensor]]) -> dict[str, float]:
+        """Value head against Stockfish: soft cross-entropy and the mean squared error of
+        the expected score (win + draw / 2)."""
+        self.model.eval()
+        n = ce = se = 0.0
+        for raw in batches:
+            batch = self.to_device(raw)
+            logv = torch.log_softmax(self._forward(batch)["value"].float(), dim=1)
+            target = batch["value_soft"]
+            ce += float(-(target * logv).sum())
+            score = logv.exp() @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)
+            se += float(
+                ((score - target @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)) ** 2).sum()
+            )
+            n += len(target)
+        return {"sf_value_ce": ce / max(n, 1.0), "sf_score_mse": se / max(n, 1.0)}
+
 
 def _summarise(per: Mapping[int, torch.Tensor], value_weight: float) -> dict[str, Any]:
     def describe(row: torch.Tensor) -> dict[str, float]:
@@ -306,7 +326,7 @@ def _prune_checkpoints(directory: Path, keep: int) -> None:
         old.unlink()
 
 
-def _loader(dataset: ShardDataset, workers: int) -> DataLoader:
+def _loader(dataset: ShardDataset | LabelDataset, workers: int) -> DataLoader:
     if workers == 0:
         return DataLoader(dataset, batch_size=None)
     return DataLoader(
@@ -398,12 +418,14 @@ def train(
     trainer = Trainer(model, cfg, device, lr, total_steps)
 
     step, cursor, best_top1 = 0, {}, None
+    best_sf: float | None = None  # Stockfish-label runs: lowest policy + weighted sf value loss
     if payload:
         model.load_state_dict(payload["model"])
         trainer.optimizer.load_state_dict(payload["optimizer"])
         trainer.scheduler.load_state_dict(payload["scheduler"])
         trainer.micro_batch = payload.get("micro_batch", trainer.micro_batch)
         step, cursor, best_top1 = payload["step"], dict(payload["cursor"]), payload["best_top1"]
+        best_sf = payload.get("best_sf")
         _set_rng_state(payload["rng"])
     if not (run_dir / "config.yaml").exists():
         (run_dir / "config.yaml").write_text(dump_yaml(cfg), encoding="utf-8")
@@ -441,6 +463,20 @@ def train(
             "validation set: %s positions (%.0fs)", f"{len(val_set):,}", time.monotonic() - started
         )
 
+    label_train: list[Path] = []
+    sf_holdout = None
+    if cfg.train.sf_labels:
+        label_train, held = split_chunks(
+            paths.root / cfg.train.sf_labels, cfg.train.sf_holdout_chunks
+        )
+        sf_holdout = load_label_chunk(held[0], cfg.train.sf_val_positions)
+        log.info(
+            "Stockfish labels: %d train chunks, %s holdout positions, value mix %.2f",
+            len(label_train),
+            f"{len(sf_holdout):,}",
+            cfg.train.sf_value_mix,
+        )
+
     def checkpoint_payload() -> dict[str, Any]:
         return {
             "kind": "checkpoint",
@@ -459,6 +495,7 @@ def train(
             "manifest_hash": data_hash,
             "cursor": dict(cursor),
             "best_top1": best_top1,
+            "best_sf": best_sf,
             "rng": _rng_state(),
             "replay": replay.to_payload() if replay is not None else None,
             "init": str(init_path) if init_path else (payload or {}).get("init"),
@@ -466,19 +503,30 @@ def train(
         }
 
     def validate() -> dict[str, Any]:
-        nonlocal best_top1
+        nonlocal best_top1, best_sf
         if val_set is None or not len(val_set):
             return {}
         started = time.monotonic()
         result = trainer.evaluate(val_set.batches(cfg.train.batch_size, sample_options(cfg, False)))
+        sf_note = ""
+        if sf_holdout is not None:
+            batches = holdout_batches(sf_holdout, cfg.train.batch_size, sample_options(cfg, False))
+            result.update(trainer.evaluate_sf(batches))
+            sf_note = f" sf_ce {result['sf_value_ce']:.4f} sf_mse {result['sf_score_mse']:.4f}"
         result.update(kind="val", step=step, seconds=round(time.monotonic() - started, 1))
         metrics.write(result)
         print(
             f"val step {step}: top1 {result['top1']:.4f} top3 {result['top3']:.4f} "
-            f"policy {result['policy_loss']:.4f} value {result['value_loss']:.4f}"
+            f"policy {result['policy_loss']:.4f} value {result['value_loss']:.4f}{sf_note}"
         )
-        if best_top1 is None or result["top1"] > best_top1:
+        improved = best_top1 is None or result["top1"] > best_top1
+        if improved:
             best_top1 = result["top1"]
+        if sf_holdout is not None:  # best.pt follows the combined loss against Stockfish
+            combined = result["policy_loss"] + cfg.train.value_weight * result["sf_value_ce"]
+            improved = best_sf is None or combined < best_sf
+            best_sf = combined if improved else best_sf
+        if improved:
             best = checkpoint_payload()
             for key in ("optimizer", "scheduler", "rng"):
                 best.pop(key)
@@ -496,16 +544,27 @@ def train(
     try:
         while step < total_steps:
             segment_end = min(total_steps, (step // every + 1) * every)
-            dataset = ShardDataset(
-                train_sources,
-                weights,
-                batch_size=cfg.train.batch_size,
-                shuffle_buffer=cfg.data.shuffle_buffer,
-                options=options,
-                seed=cfg.seed,
-                cursor=cursor,
-                segment=step,
-            )
+            dataset: ShardDataset | LabelDataset
+            if label_train:
+                dataset = LabelDataset(
+                    label_train,
+                    batch_size=cfg.train.batch_size,
+                    options=options,
+                    mix=cfg.train.sf_value_mix,
+                    seed=cfg.seed,
+                    segment=step,
+                )
+            else:
+                dataset = ShardDataset(
+                    train_sources,
+                    weights,
+                    batch_size=cfg.train.batch_size,
+                    shuffle_buffer=cfg.data.shuffle_buffer,
+                    options=options,
+                    seed=cfg.seed,
+                    cursor=cursor,
+                    segment=step,
+                )
             drawn = Counter()
             for raw in _loader(dataset, cfg.train.num_workers):
                 batch = trainer.to_device(raw)

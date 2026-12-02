@@ -1,0 +1,7 @@
+# Step 4 data recipe: learn from the strongest moves. Use with --config config/strong-data.yaml
+data:
+  min_train_rating: 2500  # training batches skip moves by players rated below 2500
+  # elite players' games twice as often as before; less of the lichess dump
+  source_weights: {lichess_dump: 0.10, lichess_top: 0.05, elite: 0.20, local_otb: 0.25, local_online: 0.40}
+train:
+  finetune_lr: 1.0e-4

@@ -70,6 +70,7 @@ class DataConfig:
     )
     min_split_games: int = _bounded(200, ge=0)
     skip_plies: int = _bounded(0, ge=0)
+    min_train_rating: int = _bounded(0, ge=0)
     decided_weight: float = _bounded(1.0, ge=0)
     decided_material: int = _bounded(5, ge=1)
     prep_workers: int = _bounded(0, ge=0)
@@ -183,6 +184,12 @@ class TrainConfig:
     rating_diff_dropout: float = _bounded(0.2, ge=0, le=1)  # used when model.value_rating_diff
     # extra policy-loss weight for moves from lost, drawn and won games (mover's view)
     policy_result_weights: list[float] = field(default_factory=lambda: [1.0, 1.0, 1.0])
+    # Stockfish value labels (`humannet label`): a directory under the project, "" = off.
+    # When set, training batches come from the labelled positions instead of the shards.
+    sf_labels: str = ""
+    sf_value_mix: float = _bounded(0.8, ge=0, le=1)  # share of Stockfish WDL in the target
+    sf_holdout_chunks: int = _bounded(1, ge=1)  # label chunks kept out for validation
+    sf_val_positions: int = _bounded(20_000, ge=1)
 
     def validate(self) -> None:
         w = self.policy_result_weights
@@ -201,14 +208,16 @@ class SearchConfig:
     c_puct_base: float = _bounded(19652.0, gt=0)
     c_puct_factor: float = _bounded(0.0, ge=0)
     policy_temperature: float = _bounded(1.6, gt=0)
-    batch: int = _bounded(32, ge=1)
+    batch: int = _bounded(16, ge=1)
     cache_size: int = _bounded(200_000, ge=0)
     max_tree_nodes: int = _bounded(1_000_000, ge=1)
     move_overhead_ms: int = _bounded(30, ge=0)
     backend: Literal["auto", "torch", "coreml"] = "auto"
+    precision: Literal["fp16", "fp32"] = "fp16"
     draw_score: float = _bounded(0.15, ge=0, le=1)
     twofold_draw: bool = True
     syzygy_path: str = "auto"
+    native: bool = True
 
 
 CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})

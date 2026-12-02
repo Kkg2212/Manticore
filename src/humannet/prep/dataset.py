@@ -31,7 +31,12 @@ import numpy as np
 import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
-from humannet.prep.encode import RECORD_DTYPE, record_to_board, records_to_planes
+from humannet.prep.encode import (
+    RECORD_DTYPE,
+    rating_bucket,
+    record_to_board,
+    records_to_planes,
+)
 from humannet.prep.moves import POLICY_SIZE, legal_indices
 from humannet.prep.shards import Shard, ShardEntry, load_shard, stable_seed
 
@@ -50,6 +55,7 @@ class SampleOptions:
 
     history_plies: int = 0
     skip_plies: int = 0
+    min_rating: int = 0  # training stream only: skip moves by players rated below this
     decided_weight: float = 1.0
     decided_material: int = 5
     player_dropout: float = 0.0
@@ -191,6 +197,10 @@ class _Stream:
             eligible = np.arange(len(shard.records))
             if self.options.skip_plies:
                 eligible = eligible[eligible - starts >= self.options.skip_plies]
+            if self.options.min_rating:
+                bucket = shard.records["rating"][eligible]
+                floor = rating_bucket(self.options.min_rating)
+                eligible = eligible[(bucket == 0) | (bucket >= floor)]  # 0 = unknown, kept
             if len(eligible):
                 self.shard, self.starts, self.ends = shard, starts, ends
                 self.order = self.rng.permutation(eligible)

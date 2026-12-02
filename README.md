@@ -164,7 +164,18 @@ The current model saw 317 million positions in 29.5 hours on an M5 MacBook, at a
 
 PUCT Monte Carlo tree search, the AlphaZero recipe. The policy suggests moves, the value
 head judges positions, and visits pile up on the moves that hold up. Leaves are evaluated
-in batches of 32 on the GPU, with a transposition cache and tree reuse between moves.
+in batches of 16, with a transposition cache and tree reuse between moves.
+
+**Speed.** On a Mac the network runs in 16-bit precision on Apple's Neural Engine, with
+the "generic player" folded into its weights: 0.7 ms per batch, against 2.1 ms in 32-bit
+on the GPU. It picks the same top move as the exact network on 99.4% of test positions,
+and at an equal number of positions searched the two play even (+3 Elo over 200 games).
+The search reaches about 10,500 positions per second on an M5 (it was 5,600); the Python
+tree walk, mostly python-chess move generation, is now the limit. In a 400-game match at
+200 ms per move the faster engine beat the previous version +239 =136 −25 (+207 Elo,
+95% range +180 to +237). Matches between two versions of the same engine exaggerate
+differences, so expect a smaller gain against other engines. `search.precision: fp32`
+switches back to the exact network.
 
 **Time management.** With a clock running, each move gets a thinking time based on:
 

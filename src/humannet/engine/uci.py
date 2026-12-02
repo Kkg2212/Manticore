@@ -313,7 +313,7 @@ class UciEngine:
             )
         from humannet.config import resolve_device
         from humannet.engine.evaluator import Evaluator
-        from humannet.engine.mcts import MCTS
+        from humannet.engine.native import make_search
         from humannet.model.checkpoint import is_trusted, load_model
 
         device = resolve_device(self.cfg.device)
@@ -328,10 +328,11 @@ class UciEngine:
             batch_size=search.batch,
             cache_size=search.cache_size,
             backend=search.backend,
+            precision=search.precision,
         )
         evaluator.warm_up()
         self.evaluator = evaluator
-        self.mcts = MCTS.from_config(evaluator, search)
+        self.mcts = make_search(evaluator, search, self.tablebase)
         self._loaded = path
         self._tb_loaded = None  # attach the tables to the new search
         shape = model.shape

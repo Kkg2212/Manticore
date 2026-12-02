@@ -58,7 +58,8 @@ def compute_losses(
     reply_weight: float = 0.0,
 ) -> Losses:
     """Weighted mean losses for a batch: policy CE + ``value_weight`` x value CE, plus the
-    auxiliary heads' losses when their outputs are given.
+    auxiliary heads' losses when their outputs are given. The value target is the game
+    result, or ``batch["value_soft"]`` (B, 3 probabilities) when the batch carries one.
 
     ``batch["policy_weight"]`` (if present) scales each position's policy loss on top of
     ``weight``; the policy term is normalised by the combined weights, so it only shifts
@@ -70,7 +71,13 @@ def compute_losses(
     pw = weight * batch["policy_weight"] if "policy_weight" in batch else weight
     nll = policy_nll(policy_logits, batch["legal"], batch["move"], smoothing)
     policy = (nll * pw).sum() / pw.sum().clamp(min=1e-8)
-    value = F.cross_entropy(value_logits.float(), value_target(batch["result"]), reduction="none")
+    if "value_soft" in batch:  # Stockfish-labelled positions: soft WDL target
+        logv = F.log_softmax(value_logits.float(), dim=1)
+        value = -(batch["value_soft"] * logv).sum(1)
+    else:
+        value = F.cross_entropy(
+            value_logits.float(), value_target(batch["result"]), reduction="none"
+        )
     value = (value * weight).sum() / norm
     total = policy + value_weight * value
     ml_loss = reply_loss = None

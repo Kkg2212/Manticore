@@ -364,6 +364,48 @@ def encode_board(board: chess.Board, history_plies: int = 0) -> np.ndarray:
     return out.reshape(layout.total, 8, 8)
 
 
+def board_features(board: chess.Board, repeated: bool | None = None) -> tuple:
+    """What :func:`encode_board` needs of a position without history, as plain Python
+    values; :func:`features_to_planes` turns many at once into planes. ``repeated`` is
+    ``board.is_repetition(2)`` if the caller already knows it."""
+    us = board.turn
+    if repeated is None:
+        repeated = board.is_repetition(2)
+    return (
+        _bitboards(board, us),
+        us == chess.WHITE,
+        _castling_bits(board),
+        _ep_file(board),
+        min(board.halfmove_clock, 255),
+        repeated,
+    )
+
+
+_LAYOUT0 = PlaneLayout(0)
+_CASTLING_BITS = np.array([1, 2, 4, 8], dtype=np.uint8)
+
+
+def features_to_planes(features: list[tuple]) -> np.ndarray:
+    """``(N, 21, 8, 8)`` float32 planes for :func:`board_features` tuples; the same as
+    stacking :func:`encode_board` (history 0) of each board, in one numpy pass."""
+    layout = _LAYOUT0
+    n = len(features)
+    bitboards, white, castling, ep_file, halfmove, repeated = zip(*features, strict=True)
+    white_arr = np.array(white, dtype=bool)
+    out = np.zeros((n, layout.total, 64), dtype=np.float32)
+    out[:, layout.pieces(0)] = _unpack(list(bitboards), ~white_arr)
+    out[:, layout.repetition(0)] = np.array(repeated, dtype=np.float32)[:, None]
+    out[:, layout.stm] = white_arr[:, None]
+    bits = (np.array(castling, dtype=np.uint8)[:, None] & _CASTLING_BITS) != 0
+    out[:, layout.castling] = bits[:, :, None]
+    ep = np.array(ep_file, dtype=np.intp)
+    rows = np.flatnonzero(ep != NO_EP)
+    out[rows, layout.ep, 40 + ep[rows]] = 1.0
+    out[:, layout.halfmove] = (np.array(halfmove, dtype=np.float64) / 100)[:, None]
+    out[:, layout.ones] = 1.0
+    return out.reshape(n, layout.total, 8, 8)
+
+
 def _swap_sides(codes: np.ndarray) -> np.ndarray:
     """Piece codes seen from the other side: ranks mirrored, ours and theirs swapped."""
     mirrored = codes.reshape(-1, 8, 8)[:, ::-1, :].reshape(-1, 64)

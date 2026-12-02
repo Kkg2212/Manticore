@@ -15,11 +15,16 @@ Two backends run the network:
 
 - ``torch``: PyTorch on the configured device, with batch norm folded into the
   convolutions (exact, and about 20% faster).
-- ``coreml``: an ONNX export of the network run by ONNX Runtime's CoreML provider (Apple
-  GPU / Neural Engine), the default on Macs. Its results match PyTorch, and it lets the
-  search overlap: ONNX Runtime releases the GIL while it runs, so the tree can be walked
-  for the next batch while the current one is on the GPU (see :meth:`Evaluator.submit`).
-  PyTorch's MPS backend holds the GIL while dispatching, so it gains nothing from that.
+- ``coreml``: an ONNX export of the network run by ONNX Runtime's CoreML provider, the
+  default on Macs. With precision ``fp16`` (the default) it runs :class:`GenericNet`, the
+  network with player id 0 folded in, in float16 with a fixed batch on the Neural Engine:
+  about 0.7 ms for 16 positions on an M5 against 2.1 ms in float32 on the GPU, with policy
+  logits within about 0.1 and W/D/L within 0.01 of PyTorch (the same top move on 99.4% of
+  test positions). ``fp32`` runs the full network on the GPU and matches PyTorch to ~1e-5.
+  Either way the search can overlap: ONNX Runtime releases the GIL while it runs, so the
+  tree can be walked for the next batch while the current one is on the accelerator (see
+  :meth:`Evaluator.submit`). PyTorch's MPS backend holds the GIL while dispatching, so it
+  gains nothing from that.
 
 Batches are padded to a multiple of the batch size on accelerators: one launch costs about
 the same for 1 or 32 positions there, and every new batch shape costs a slow compile.
@@ -40,13 +45,21 @@ from dataclasses import dataclass
 import chess
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from humannet.model.net import HumanNet
-from humannet.prep.encode import encode_board, position_key
+from humannet.prep.dataset import RATING_DIFF_EVEN
+from humannet.prep.encode import (
+    board_features,
+    encode_board,
+    features_to_planes,
+    position_key,
+)
 from humannet.prep.moves import move_indices
 
 BACKENDS = ("auto", "torch", "coreml")
+PRECISIONS = ("fp16", "fp32")
 # With a pipelined search the network thread must get the GIL back quickly once its batch
 # is done; the default 5 ms switch interval would leave it waiting for the tree walk.
 _SWITCH_INTERVAL = 0.0005
@@ -116,6 +129,61 @@ def fold_batch_norm(model: HumanNet) -> HumanNet:
     return folded
 
 
+class GenericNet(nn.Module):
+    """The network as play uses it: player id 0, rating bucket 0 and even ratings, with all
+    three folded into biases, and batch norm folded into the convolutions. Takes planes and
+    returns ``(policy logits, WDL probabilities)``: a graph of plain convolutions, which is
+    what the Neural Engine runs well."""
+
+    def __init__(self, model: HumanNet) -> None:
+        super().__init__()
+        net = fold_batch_norm(model).cpu().float()
+        with torch.no_grad():
+            zero = torch.zeros(1, dtype=torch.long)
+            style = net.player_proj(net.player_embed(zero))[0]
+            if net.rating_embed is not None and net.rating_proj is not None:
+                style = style + net.rating_proj(net.rating_embed(zero))[0]
+            net.conv_in.bias = nn.Parameter(net.conv_in.bias + style)
+            if net.diff_embed is not None:
+                even = torch.tensor([RATING_DIFF_EVEN])
+                net.value_fc.bias = nn.Parameter(net.value_fc.bias + net.diff_embed(even)[0])
+        self.conv_in = net.conv_in
+        self.blocks = net.blocks
+        self.policy_conv = net.policy_conv
+        self.policy_out = net.policy_out
+        self.value_conv = net.value_conv
+        self.value_fc = net.value_fc
+        self.value_out = net.value_out
+
+    def forward(self, planes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        x = self.blocks(F.relu(self.conv_in(planes)))
+        policy = self.policy_out(F.relu(self.policy_conv(x))).flatten(1)
+        v = F.relu(self.value_fc(F.relu(self.value_conv(x)).flatten(1)))
+        return policy, torch.softmax(self.value_out(v), dim=1)
+
+
+def export_generic_onnx(model: HumanNet, batch: int, half: bool = True) -> bytes:
+    """ONNX bytes of :class:`GenericNet` for a fixed batch size; with ``half`` the weights,
+    inputs and outputs are float16."""
+    net = GenericNet(model).eval()
+    dtype = torch.float16 if half else torch.float32
+    net = net.to(dtype)
+    example = torch.zeros(batch, model.shape.in_planes, 8, 8, dtype=dtype)
+    buffer = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the TorchScript exporter is deprecated (see export)
+        torch.onnx.export(
+            net,
+            (example,),
+            buffer,
+            input_names=["planes"],
+            output_names=["policy", "value"],
+            opset_version=17,
+            dynamo=False,
+        )
+    return buffer.getvalue()
+
+
 class _TorchRunner:
     def __init__(self, model: HumanNet, device: torch.device) -> None:
         self.device = device
@@ -130,29 +198,66 @@ class _TorchRunner:
         return both[:, :-3].numpy(), both[:, -3:].numpy()
 
 
-class _CoreMLRunner:
-    def __init__(self, model: HumanNet) -> None:
-        import onnxruntime as ort
+def _coreml_session(onnx_bytes: bytes, options: dict[str, str]):  # noqa: ANN202
+    import onnxruntime as ort
 
-        from humannet.model.export import export_onnx
-
-        buffer = io.BytesIO()
-        export_onnx(model, buffer)
-        options = ort.SessionOptions()
-        options.log_severity_level = 3
-        provider = (
-            "CoreMLExecutionProvider",
-            {"MLComputeUnits": "ALL", "ModelFormat": "MLProgram"},
+    session_options = ort.SessionOptions()
+    session_options.log_severity_level = 3
+    provider = ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", **options})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ort.InferenceSession(
+            onnx_bytes, session_options, providers=[provider, "CPUExecutionProvider"]
         )
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            self.session = ort.InferenceSession(
-                buffer.getvalue(), options, providers=[provider, "CPUExecutionProvider"]
+
+
+class _CoreMLRunner:
+    """ONNX Runtime's CoreML provider.
+
+    ``fp16``: :class:`GenericNet` in float16 with a fixed batch of ``batch`` rows, on the
+    Neural Engine; about three times faster than float32 on the GPU, with logits within a
+    few hundredths. It only knows player id 0, so a batch with any other id goes to the
+    float32 network with its embedding (built on first use).
+
+    ``fp32``: the full network in float32 on the GPU, matching PyTorch to ~1e-5.
+    """
+
+    def __init__(self, model: HumanNet, batch: int, precision: str = "fp16") -> None:
+        self.model = model
+        self.batch = batch
+        self.fast = None
+        if precision == "fp16":
+            self.fast = _coreml_session(
+                export_generic_onnx(model, batch, half=True),
+                {"MLComputeUnits": "CPUAndNeuralEngine", "RequireStaticInputShapes": "1"},
             )
+        self._full = None
+
+    @property
+    def full(self):  # noqa: ANN201
+        if self._full is None:
+            from humannet.model.export import export_onnx
+
+            buffer = io.BytesIO()
+            export_onnx(self.model, buffer)
+            self._full = _coreml_session(buffer.getvalue(), {"MLComputeUnits": "ALL"})
+        return self._full
 
     def __call__(self, x: np.ndarray, players: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        logits, value = self.session.run(["policy", "value"], {"planes": x, "player": players})
-        value = np.exp(value - value.max(axis=1, keepdims=True))
+        if self.fast is None or players.any():
+            logits, value = self.full.run(["policy", "value"], {"planes": x, "player": players})
+            value = np.exp(value - value.max(axis=1, keepdims=True))
+            return logits, value / value.sum(axis=1, keepdims=True)
+        n = len(x)
+        size = math.ceil(n / self.batch) * self.batch
+        half = np.zeros((size, *x.shape[1:]), dtype=np.float16)
+        half[:n] = x
+        parts = [
+            self.fast.run(["policy", "value"], {"planes": half[lo : lo + self.batch]})
+            for lo in range(0, size, self.batch)
+        ]
+        logits = np.concatenate([p[0] for p in parts])[:n].astype(np.float32)
+        value = np.concatenate([p[1] for p in parts])[:n].astype(np.float32)
         return logits, value / value.sum(axis=1, keepdims=True)
 
 
@@ -167,7 +272,10 @@ class Evaluator:
         batch_size: int = 32,
         cache_size: int = 200_000,
         backend: str = "torch",
+        precision: str = "fp16",
     ) -> None:
+        if precision not in PRECISIONS:
+            raise ValueError(f"unknown precision {precision!r}; expected one of {PRECISIONS}")
         self.device = torch.device(device)
         self.backend = resolve_backend(backend, self.device)
         self.model = model.eval()  # the network as loaded; the runners hold their own copy
@@ -179,10 +287,12 @@ class Evaluator:
         self.hits = 0
         self.misses = 0
         if self.backend == "coreml":
-            self._runner: _TorchRunner | _CoreMLRunner = _CoreMLRunner(model)
-            self.pad = True
             # the pipelined search sends half batches (see humannet.engine.mcts)
             self.batch_size = max(1, batch_size // 2)
+            self._runner: _TorchRunner | _CoreMLRunner = _CoreMLRunner(
+                model, self.batch_size, precision
+            )
+            self.pad = True
             sys.setswitchinterval(min(sys.getswitchinterval(), _SWITCH_INTERVAL))
         else:
             self._runner = _TorchRunner(model, self.device)
@@ -223,6 +333,20 @@ class Evaluator:
     def planes(self, board: chess.Board) -> np.ndarray:
         return encode_board(board, self.history)
 
+    def leaf_input(self, board: chess.Board, key: Hashable) -> np.ndarray | tuple:
+        """What :meth:`submit` needs for ``board``, whose cache key is ``key``: the cheap
+        :func:`board_features` (planes are built for the whole batch at once) or, for a
+        network with history, the planes themselves."""
+        if self.history:
+            return self.planes(board)
+        return board_features(board, key[1])  # type: ignore[index]
+
+    def stack(self, inputs: Sequence[np.ndarray | tuple]) -> np.ndarray:
+        """``(N, C, 8, 8)`` planes for :meth:`leaf_input` results (or planes)."""
+        if inputs and isinstance(inputs[0], tuple):
+            return features_to_planes(list(inputs))  # type: ignore[arg-type]
+        return np.stack(inputs)  # type: ignore[arg-type]
+
     def run(self, planes: np.ndarray, players: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
         """Raw ``(policy logits (N, 4672), WDL probabilities (N, 3))`` for stacked planes.
 
@@ -246,20 +370,18 @@ class Evaluator:
         out[twins] = wdl[n:rows]
         return logits[:n], out
 
-    def _run_all(self, planes: Sequence[np.ndarray], players: Sequence[int]) -> list[tuple]:
+    def _run_all(self, planes: np.ndarray, players: Sequence[int]) -> list[tuple]:
         return [
-            self.run(
-                np.stack(planes[lo : lo + self.batch_size]), players[lo : lo + self.batch_size]
-            )
+            self.run(planes[lo : lo + self.batch_size], players[lo : lo + self.batch_size])
             for lo in range(0, len(planes), self.batch_size)
         ]
 
-    def submit(self, planes: Sequence[np.ndarray], players: Sequence[int]) -> Future:
-        """Start the network on ``planes`` in the worker thread; pass the future's result to
-        :meth:`finish`."""
+    def submit(self, inputs: Sequence[np.ndarray | tuple], players: Sequence[int]) -> Future:
+        """Start the network on ``inputs`` (planes or :meth:`leaf_input` results) in the
+        worker thread; pass the future's result to :meth:`finish`."""
         if self._pool is None:
             self._pool = ThreadPoolExecutor(1, thread_name_prefix="humannet-net")
-        return self._pool.submit(self._run_all, list(planes), list(players))
+        return self._pool.submit(self._run_all, self.stack(inputs), list(players))
 
     def finish(
         self,
@@ -293,7 +415,7 @@ class Evaluator:
         keys: Sequence[Hashable] | None = None,
     ) -> list[Evaluation]:
         """Evaluate positions whose planes, side to move and legal moves are known."""
-        return self.finish(self._run_all(planes, players), turns, moves, keys)
+        return self.finish(self._run_all(self.stack(planes), players), turns, moves, keys)
 
     def close(self) -> None:
         if self._pool is not None:

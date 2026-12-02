@@ -202,6 +202,15 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("moves", nargs="*", help="UCI moves from the start position")
     probe.add_argument("--fen", help="position to look up instead of moves from the start")
 
+    label = sub.add_parser(
+        "label", parents=[common], help="score train positions with Stockfish for value training"
+    )
+    label.add_argument("--positions", type=int, default=4_000_000, metavar="N")
+    label.add_argument("--nodes", type=int, default=20_000, help="Stockfish nodes per position")
+    label.add_argument("--workers", type=int, default=8, help="Stockfish processes")
+    label.add_argument("--stockfish", metavar="PATH", help="native Stockfish binary")
+    label.add_argument("--out", type=Path, metavar="DIR", help="default data/sflabels")
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -613,6 +622,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(f"wrote {result.path}\n{result.describe()}")
         return 0 if result.ok else 1
+    elif args.command == "label":
+        from humannet.prep.sflabel import run_label
+
+        _setup_logging(paths)
+        run_label(
+            paths,
+            dict(cfg.data.source_weights),
+            positions=args.positions,
+            nodes=args.nodes,
+            workers=args.workers,
+            seed=cfg.seed,
+            stockfish=args.stockfish,
+            out_dir=args.out,
+            log_fn=logging.getLogger("humannet.label").info,
+        )
     elif args.command == "verify-players":
         _setup_logging(paths)
         return _verify_players(paths)

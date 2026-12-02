@@ -107,7 +107,8 @@ def search_sample(
 ) -> dict[str, Any]:
     """Search ``count`` test positions (spread evenly over sources) and score the moves."""
     from humannet.engine.evaluator import Evaluator
-    from humannet.engine.mcts import MCTS, SearchLimits
+    from humannet.engine.mcts import SearchLimits
+    from humannet.engine.native import make_search
 
     present = {item.source for item in split_items(paths)}
     per_source = math.ceil(count / len(present))
@@ -120,9 +121,10 @@ def search_sample(
         batch_size=cfg.search.batch,
         cache_size=cfg.search.cache_size,
         backend=cfg.search.backend,
+        precision=cfg.search.precision,
     )
     evaluator.warm_up()
-    mcts = MCTS.from_config(evaluator, cfg.search)
+    mcts = make_search(evaluator, cfg.search)
     hits = np.zeros((len(records), 4), dtype=bool)  # search top1/top3, policy top1/top3
     started = time.monotonic()
     playouts = 0
