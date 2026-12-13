@@ -30,15 +30,27 @@ def value_target(result: torch.Tensor) -> torch.Tensor:
 
 
 def policy_nll(
-    logits: torch.Tensor, legal: torch.Tensor, target: torch.Tensor, smoothing: float = 0.0
+    logits: torch.Tensor,
+    legal: torch.Tensor,
+    target: torch.Tensor,
+    smoothing: float = 0.0,
+    *,
+    teacher: torch.Tensor | None = None,
+    teacher_mix: float = 0.0,
 ) -> torch.Tensor:
     """Per-position cross-entropy over legal moves only.
 
+    When a teacher is enabled, its move receives ``teacher_mix`` of the target mass.
     Label smoothing spreads ``smoothing`` of the target mass evenly over the legal moves
     (never over illegal ones, whose log-probability is -inf).
     """
     logp = F.log_softmax(masked_logits(logits.float(), legal), dim=1)
     nll = -logp.gather(1, target[:, None]).squeeze(1)
+    if teacher_mix:
+        if teacher is None:
+            raise ValueError("sf_policy_mix requires teacher moves from label --policy")
+        teacher_nll = -logp.gather(1, teacher[:, None]).squeeze(1)
+        nll = torch.lerp(nll, teacher_nll, teacher_mix)
     if smoothing <= 0:
         return nll
     spread = -logp.masked_fill(~legal, 0.0).sum(1) / legal.sum(1).clamp(min=1)
@@ -52,6 +64,7 @@ def compute_losses(
     *,
     value_weight: float,
     smoothing: float,
+    teacher_mix: float = 0.0,
     moves_left: torch.Tensor | None = None,
     reply: torch.Tensor | None = None,
     moves_left_weight: float = 0.0,
@@ -69,7 +82,14 @@ def compute_losses(
     weight = batch["weight"]
     norm = weight.sum().clamp(min=1e-8)
     pw = weight * batch["policy_weight"] if "policy_weight" in batch else weight
-    nll = policy_nll(policy_logits, batch["legal"], batch["move"], smoothing)
+    nll = policy_nll(
+        policy_logits,
+        batch["legal"],
+        batch["move"],
+        smoothing,
+        teacher=batch.get("teacher_move"),
+        teacher_mix=teacher_mix,
+    )
     policy = (nll * pw).sum() / pw.sum().clamp(min=1e-8)
     if "value_soft" in batch:  # Stockfish-labelled positions: soft WDL target
         logv = F.log_softmax(value_logits.float(), dim=1)

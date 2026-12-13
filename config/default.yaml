@@ -85,9 +85,10 @@ train:
   policy_result_weights: [1.0, 1.0, 1.0]  # policy-loss weight by the mover's result: loss, draw, win
   # Stockfish value labels from `humannet label` (e.g. data/sflabels); "" = off. When set,
   # batches come from the labelled positions: the value target mixes Stockfish's WDL
-  # (sf_value_mix) with the game result, the policy target is still the human move.
+  # (sf_value_mix) with the game result. Set sf_policy_mix for chunks made with --policy.
   sf_labels: ""
   sf_value_mix: 0.8
+  sf_policy_mix: 0.0        # share of the policy target assigned to the teacher move
   sf_holdout_chunks: 1      # last label chunks kept out of training, for validation
   sf_val_positions: 20000
 
@@ -113,6 +114,8 @@ search:
                           # (relative to the project)
   native: true            # walk the tree in C (engine/hnsearch.c, compiled on first use);
                           # false = the pure-Python search
+  time_scale: 2.5         # with a clock: multiplies the normal thinking time per move (2.5 beat 1.6 by +23 Elo, 1.6 beat 1.0 by +14, at 10+0.1)
+  time_hard_factor: 4.0   # an unsettled search may run on to this many times that
 
 cycle:
   min_new_positions: 200000  # new training positions needed before a fine-tune

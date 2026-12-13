@@ -1,0 +1,11 @@
+# Layer on config/teacher-policy.yaml for the second, deeper teacher run.
+train:
+  sf_labels: data/teacher-196k
+  sf_val_positions: 14000
+  val_positions: 1024
+  batch_size: 192
+  steps: 1920
+  finetune_lr: 0.00008
+  warmup_steps: 80
+  val_every: 480
+  checkpoint_every: 960

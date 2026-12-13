@@ -1,0 +1,23 @@
+# Fine-tune the 15x192 checkpoint on chunks generated with humannet label --policy.
+model:
+  blocks: 15
+  filters: 192
+  value_rating_diff: true
+train:
+  sf_labels: data/teacher-49k
+  sf_policy_mix: 0.9
+  sf_value_mix: 0.95
+  value_weight: 0.75
+  batch_size: 128
+  finetune_lr: 0.00005
+  warmup_steps: 32
+  steps: 640
+  checkpoint_every: 640
+  val_every: 160
+  val_positions: 512
+  sf_holdout_chunks: 3
+  sf_val_positions: 4096
+  player_dropout: 1.0
+  label_smoothing: 0.02
+  num_workers: 0
+  log_every: 40

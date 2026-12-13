@@ -121,8 +121,3 @@ def select_openings(
 def save_openings(path: Path, openings: list[Opening]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps([asdict(o) for o in openings], indent=1), encoding="utf-8")
-
-
-def load_openings(path: Path) -> list[Opening]:
-    items = json.loads(path.read_text(encoding="utf-8"))
-    return [Opening(tuple(o["moves"]), o["fen"], o["source"]) for o in items]

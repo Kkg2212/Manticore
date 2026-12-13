@@ -147,6 +147,38 @@ def test_illegal_moves_and_crashes_forfeit(tiny_model_path, tmp_path: Path) -> N
     assert {g.termination for g in crashed.games} == {"abandoned"}
 
 
+def test_clock_games_and_time_forfeits(tiny_model_path, tmp_path: Path) -> None:
+    ours, slow = tiny(tiny_model_path, "Tiny"), broken("slow")
+    ours.clock, slow.clock = (30.0, 0.0), (0.3, 0.0)  # each side has its own clock
+    flagged = run_match(
+        ours,
+        slow,
+        OPENINGS[:1],
+        games=2,
+        out_dir=tmp_path,
+        name="slow",
+        rules=RULES,
+        log=lambda _m: None,
+    )
+    assert flagged.points == 2
+    assert {g.termination for g in flagged.games} == {"time forfeit"}
+    assert "clock 0.3+0" in slow.describe()
+
+    other = tiny(tiny_model_path, "Other")
+    ours.clock = other.clock = (20.0, 0.1)
+    played = run_match(
+        ours,
+        other,
+        OPENINGS[:1],
+        games=2,
+        out_dir=tmp_path,
+        name="clock",
+        rules=RULES,
+        log=lambda _m: None,
+    )
+    assert "time forfeit" not in {g.termination for g in played.games}
+
+
 def test_sprt_can_stop_a_match_early(tiny_model_path, tmp_path: Path) -> None:
     result = run_match(
         tiny(tiny_model_path, "Tiny"),

@@ -141,6 +141,13 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--games", type=int, metavar="N", help="games per match or level")
     evaluate.add_argument("--movetime", type=int, metavar="MS", help="time per move")
     evaluate.add_argument(
+        "--tc",
+        type=_time_control,
+        metavar="BASE+INC",
+        help="`match`: play on a chess clock instead, e.g. 10+0.1 (seconds); losing on "
+        "time loses the game",
+    )
+    evaluate.add_argument(
         "--elo", type=int, help="benchmark strength for `match`, 0 = full strength"
     )
     evaluate.add_argument("--elos", type=int, nargs="+", metavar="ELO", help="ladder levels")
@@ -203,13 +210,19 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--fen", help="position to look up instead of moves from the start")
 
     label = sub.add_parser(
-        "label", parents=[common], help="score train positions with Stockfish for value training"
+        "label",
+        parents=[common],
+        help="label training positions with engine evaluations and optional moves",
     )
     label.add_argument("--positions", type=int, default=4_000_000, metavar="N")
     label.add_argument("--nodes", type=int, default=20_000, help="Stockfish nodes per position")
     label.add_argument("--workers", type=int, default=8, help="Stockfish processes")
     label.add_argument("--stockfish", metavar="PATH", help="native Stockfish binary")
-    label.add_argument("--out", type=Path, metavar="DIR", help="default data/sflabels")
+    label.add_argument("--policy", action="store_true", help="also save the engine’s best move")
+    label.add_argument("--chunk-positions", type=int, default=200_000, metavar="N")
+    label.add_argument(
+        "--out", type=Path, metavar="DIR", help="default data/sflabels or data/sfpolicy"
+    )
 
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
@@ -290,6 +303,18 @@ def _verify_players(paths: Paths) -> int:
     out.write_text(json.dumps([asdict(c) for c in checks], indent=1), encoding="utf-8")
     print(f"\nreport written to {out}")
     return 0
+
+
+def _time_control(text: str) -> tuple[float, float]:
+    """``BASE+INC`` in seconds (``60`` alone means no increment)."""
+    base, _, inc = text.partition("+")
+    try:
+        clock = (float(base), float(inc or 0))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected BASE+INC in seconds, got {text!r}") from None
+    if clock[0] <= 0 or clock[1] < 0:
+        raise argparse.ArgumentTypeError(f"expected BASE > 0 and INC >= 0, got {text!r}")
+    return clock
 
 
 def _engine_args(args: argparse.Namespace) -> list[str]:
@@ -487,6 +512,8 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
         opponent = humannet_spec(
             Path(args.opponent), name="HumanNet opponent", **{**settings, "extra_args": extra}
         )
+    if args.tc is not None:
+        candidate.clock = opponent.clock = args.tc
     sprt = SPRT(**asdict(cfg.gate.sprt)) if args.sprt else None
     match = run_match(
         candidate,
@@ -634,6 +661,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             seed=cfg.seed,
             stockfish=args.stockfish,
+            policy=args.policy,
+            chunk_positions=args.chunk_positions,
             out_dir=args.out,
             log_fn=logging.getLogger("humannet.label").info,
         )

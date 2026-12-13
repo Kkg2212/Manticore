@@ -62,10 +62,6 @@ class PlayerIndex:
         """(player_id, handle) for every verified account on ``platform``."""
         return list(self._accounts.get(platform, []))
 
-    def ids_for(self, platform: str, *names: str) -> tuple[str, ...]:
-        found = (self._by_account.get((platform, name_key(platform, name))) for name in names)
-        return tuple(sorted({pid for pid in found if pid}))
-
     def side_id(self, game: IngestGame, side: str) -> str | None:
         """player_id of one side, or None. A FIDE id, when the game has one, decides alone."""
         fide = game.headers.get(f"{side}FideId", "").strip()

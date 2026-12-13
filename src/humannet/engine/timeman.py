@@ -98,9 +98,17 @@ def opponent_factor(clock: Clock) -> float:
     return ratio**OPPONENT_POWER
 
 
-def plan_move(clock: Clock, overhead_ms: float = 30.0) -> TimePlan:
+def plan_move(
+    clock: Clock,
+    overhead_ms: float = 30.0,
+    *,
+    scale: float = 1.0,
+    hard_factor: float = HARD_FACTOR,
+) -> TimePlan:
     """The thinking time for one move with ``clock``. ``overhead_ms`` is held back on every
-    move for GUI and network lag."""
+    move for GUI and network lag. ``scale`` multiplies the normal (soft) time and
+    ``hard_factor`` is how many times that an unsettled search may run on to (both still
+    capped by the share of the clock above)."""
     available = clock.own_ms - overhead_ms
     reserve = reserve_ms(clock)
     left = max(available, 0.0)
@@ -119,7 +127,7 @@ def plan_move(clock: Clock, overhead_ms: float = 30.0) -> TimePlan:
     if per_move < EMERGENCY_BELOW_MS:  # the clock is all but spent, down to the reserve
         return fast
     phase = min(1.0, OPENING_SCALE + OPENING_STEP * (max(clock.fullmove, 1) - 1))
-    soft = per_move * phase * opponent_factor(clock)
-    hard = min(HARD_FACTOR * soft, hard_share * available)
+    soft = per_move * phase * opponent_factor(clock) * scale
+    hard = min(hard_factor * soft, hard_share * available)
     soft = min(soft, hard)
     return TimePlan(max(soft, MIN_THINK_MS), max(hard, MIN_THINK_MS))

@@ -148,12 +148,6 @@ class Predictions:
     def subset(self, mask: np.ndarray) -> Predictions:
         return Predictions(**{f.name: getattr(self, f.name)[mask] for f in fields(self)})
 
-    @classmethod
-    def concat(cls, parts: Sequence[Predictions]) -> Predictions:
-        return cls(
-            **{f.name: np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(cls)}
-        )
-
 
 @torch.inference_mode()
 def predict(

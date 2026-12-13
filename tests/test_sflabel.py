@@ -12,8 +12,9 @@ import torch
 from humannet.prep import sflabel
 from humannet.prep.dataset import SampleOptions
 from humannet.prep.encode import RECORD_DTYPE, encode_game
+from humannet.prep.moves import index_to_move, legal_indices
 from humannet.prep.shards import ShardEntry
-from humannet.train.metrics import compute_losses
+from humannet.train.metrics import compute_losses, policy_nll
 from humannet.train.sfdata import (
     LabelDataset,
     holdout_batches,
@@ -133,9 +134,46 @@ def test_stockfish_scores_from_the_side_to_move() -> None:
     try:
         # white is a queen up; then the same position with black to move after a pass
         fens = ["4k3/8/8/8/8/8/8/3QK3 w - - 0 1", "4k3/8/8/8/8/8/8/3QK3 b - - 0 1"]
-        _, wdl, cp = sflabel.score_fens((0, fens))
+        _, wdl, cp, moves = sflabel.score_move_fens((0, fens))
     finally:
         assert sflabel._engine is not None
         sflabel._engine.quit()
+    for fen, move in zip(fens, moves, strict=True):
+        board = chess.Board(fen)
+        assert board.is_legal(index_to_move(board, int(move)))
     assert wdl[0, 0] > 900 and cp[0] > 500
     assert wdl[1, 2] > 900 and cp[1] < -500
+
+
+def test_teacher_move_loss_mixes_only_legal_targets(tmp_path: Path) -> None:
+    from humannet.prep.encode import record_to_board
+
+    path = tmp_path / "chunk-00000.npz"
+    _write_chunk(path, 8)
+    records = _records(8)
+    labels = [next(m for m in legal_indices(record_to_board(r)) if m != r["move"]) for r in records]
+    with np.load(path) as data:
+        contents = dict(data)
+    np.savez(path, **contents, teacher_move=np.array(labels, np.int16))
+    batch = label_batch(load_label_chunk(path), np.arange(8), SampleOptions(), mix=1.0)
+    moves = batch["teacher_move"]
+    assert batch["legal"].gather(1, moves[:, None]).all()
+    policy = torch.randn(8, 4672)
+    human = policy_nll(policy, batch["legal"], batch["move"], smoothing=0.02)
+    engine = policy_nll(policy, batch["legal"], moves, smoothing=0.02)
+    both = compute_losses(
+        policy, torch.zeros(8, 3), batch, value_weight=1.0, smoothing=0.02, teacher_mix=0.9
+    )
+    torch.testing.assert_close(both.policy, (0.1 * human + 0.9 * engine).mean())
+    del batch["teacher_move"]
+    with pytest.raises(ValueError, match="label --policy"):
+        compute_losses(policy, torch.zeros(8, 3), batch, value_weight=1, smoothing=0, teacher_mix=1)
+
+
+def test_small_chunks_fill_a_batch_across_epochs(tmp_path: Path) -> None:
+    paths = [tmp_path / f"chunk-{i:05d}.npz" for i in range(2)]
+    for path in paths:
+        _write_chunk(path, 3)
+    dataset = LabelDataset(paths, batch_size=8, options=SampleOptions(), mix=0.8, seed=17)
+    batch = next(iter(dataset))
+    assert batch["planes"].shape[0] == len(batch["move"]) == len(batch["value_soft"]) == 8

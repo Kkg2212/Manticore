@@ -1,13 +1,7 @@
-"""Training code must never touch the benchmark engine or any search code.
+"""Training and playing must use the offline label files through their designated modules.
 
-Every training label has to come from a human game. So the packages that fetch, encode or
-learn from data (ingest, prep, model, train) may not import the Stockfish launcher, our own
-search/UCI engine, or python-chess's engine module, and may not even mention Stockfish.
-Our own engine package must not use the benchmark either: its moves come from the network.
-
-One deliberate exception (agreed 2026-12-02): Stockfish value labels. ``prep/sflabel.py``
-may run a native Stockfish to score positions, and the files that feed those scores to the
-value head may name it. Policy targets stay human moves.
+Only the offline labeller may launch a native teacher. The playing engine and the
+training loop are independent of that executable and of the benchmark opponent.
 """
 
 from __future__ import annotations

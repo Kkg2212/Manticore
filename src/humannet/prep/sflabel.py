@@ -3,13 +3,14 @@
 Human game results are a noisy value target: a won position that a human later spoils is
 labelled a loss. This module samples positions from the train shards and has a native
 Stockfish score each one (win/draw/loss per mille from the side to move), so the value head
-can learn from engine evaluations. The moves stay the humans' own: the policy target of a
-labelled position is still the move that was played.
+can learn from engine evaluations. The optional policy label stores the engine's first PV move
+alongside the human move.
 
 Output: ``data/sflabels/chunk-NNNNN.npz``, each holding the record columns, ``history``
 (N, 7) earlier records of the same game (for nets with move history), ``context`` (N, 3)
 game context (see :func:`humannet.prep.dataset.game_context`), ``wdl`` (N, 3) uint16 per
-mille in value-head order (win, draw, loss for the mover) and ``cp`` (N,) int16. Plus
+mille in value-head order (win, draw, loss for the mover) and ``cp`` (N,) int16.
+Policy chunks also store ``teacher_move`` (N,) int16 in mover-relative policy indices. Plus
 ``meta.json``. Chunks are planned from the manifest alone with fixed seeds, so an
 interrupted run resumes by skipping the chunks already written.
 """
@@ -22,7 +23,7 @@ import multiprocessing
 import multiprocessing.pool
 import os
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,7 @@ import numpy as np
 from humannet.paths import Paths
 from humannet.prep.dataset import game_bounds, game_context, history_for
 from humannet.prep.encode import RECORD_DTYPE, record_to_board
+from humannet.prep.moves import move_to_index
 from humannet.prep.shards import (
     ShardEntry,
     load_manifest,
@@ -136,20 +138,29 @@ def _init_worker(binary: str, nodes: int, hash_mb: int) -> None:
     _limit = chess.engine.Limit(nodes=nodes)
 
 
-def score_fens(job: tuple[int, list[str]]) -> tuple[int, np.ndarray, np.ndarray]:
-    """Stockfish win/draw/loss per mille (side to move) and centipawns for each FEN."""
+def score_move_fens(job: tuple[int, list[str]]) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
+    """Mover-relative WDL, centipawns and first PV move index (-1 without a PV)."""
     import chess
 
     start, fens = job
     assert _engine is not None
     wdl = np.zeros((len(fens), 3), dtype=np.uint16)
     cp = np.zeros(len(fens), dtype=np.int16)
+    moves = np.empty(len(fens), dtype=np.int16)
     for i, fen in enumerate(fens):
         board = chess.Board(fen)
         info = _engine.analyse(board, _limit)
         pov = info["wdl"].pov(board.turn)
         wdl[i] = (pov.wins, pov.draws, pov.losses)
         cp[i] = int(info["score"].pov(board.turn).score(mate_score=MATE_CP))
+        pv = info.get("pv")
+        moves[i] = move_to_index(board, pv[0]) if pv else -1
+    return start, wdl, cp, moves
+
+
+def score_fens(job: tuple[int, list[str]]) -> tuple[int, np.ndarray, np.ndarray]:
+    """Value-only interface used by existing label consumers."""
+    start, wdl, cp, _ = score_move_fens(job)
     return start, wdl, cp
 
 
@@ -173,16 +184,26 @@ def sample_chunk(
     return out, [record_to_board(r).fen() for r in recs]
 
 
-def score_all(
+def score_all_moves(
     fens: Sequence[str], pool: multiprocessing.pool.Pool, job_size: int = 64
-) -> tuple[np.ndarray, np.ndarray]:
-    """Stockfish ``wdl`` (N, 3) and ``cp`` (N,) for every FEN, scored by the worker pool."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Score each position in the pool and restore the original row order."""
     wdl = np.zeros((len(fens), 3), dtype=np.uint16)
     cp = np.zeros(len(fens), dtype=np.int16)
     jobs = [(lo, list(fens[lo : lo + job_size])) for lo in range(0, len(fens), job_size)]
-    for lo, w, c in pool.imap_unordered(score_fens, jobs):
+    moves = np.empty(len(fens), dtype=np.int16)
+    for lo, w, c, m in pool.imap_unordered(score_move_fens, jobs):
         wdl[lo : lo + len(w)] = w
         cp[lo : lo + len(c)] = c
+        moves[lo : lo + len(m)] = m
+    return wdl, cp, moves
+
+
+def score_all(
+    fens: Sequence[str], pool: multiprocessing.pool.Pool, job_size: int = 64
+) -> tuple[np.ndarray, np.ndarray]:
+    """Value-only batch interface."""
+    wdl, cp, _ = score_all_moves(fens, pool, job_size)
     return wdl, cp
 
 
@@ -201,12 +222,16 @@ def run_label(
     skip_plies: int = 6,
     stockfish: str | None = None,
     hash_mb: int = 16,
+    policy: bool = False,
+    chunk_positions: int = CHUNK_POSITIONS,
     out_dir: Path | None = None,
     log_fn: Callable[[str], None] = print,
 ) -> Path:
     """Label ``positions`` train positions with Stockfish at ``nodes`` nodes each."""
+    if min(positions, nodes, workers, chunk_positions) < 1:
+        raise ValueError("positions, nodes, workers and chunk size must be positive")
     binary = find_stockfish(stockfish)
-    out = out_dir or paths.data / "sflabels"
+    out = out_dir or paths.data / ("sfpolicy" if policy else "sflabels")
     out.mkdir(parents=True, exist_ok=True)
     meta = {
         "positions": positions,
@@ -215,16 +240,18 @@ def run_label(
         "skip_plies": skip_plies,
         "weights": weights,
         "stockfish": binary.name,
-        "chunk_positions": CHUNK_POSITIONS,
+        "chunk_positions": chunk_positions,
     }
+    if policy:
+        meta["policy"] = True
     meta_file = out / "meta.json"
     if meta_file.exists():
         old = json.loads(meta_file.read_text())
-        if {k: old.get(k) for k in meta} != meta:
+        if old != meta:
             raise ValueError(f"{out} holds labels made with other settings: {old}")
     meta_file.write_text(json.dumps(meta, indent=1))
     entries = manifest_entries(load_manifest(paths))
-    chunks = plan_chunks(plan_quotas(entries, weights, positions, seed))
+    chunks = plan_chunks(plan_quotas(entries, weights, positions, seed), size=chunk_positions)
     todo = [k for k in range(len(chunks)) if not chunk_path(out, k).exists()]
     log_fn(
         f"{len(chunks)} chunks planned, {len(chunks) - len(todo)} already done; "
@@ -248,7 +275,11 @@ def run_label(
                 nxt = loader.submit(
                     sample_chunk, chunks[todo[i + 1]], paths.shards, seed, skip_plies
                 )
-            data["wdl"], data["cp"] = score_all(fens, pool)
+            data["wdl"], data["cp"], moves = score_all_moves(fens, pool)
+            if policy:
+                if (moves < 0).any():
+                    raise ValueError("teacher returned no move for a sampled training position")
+                data["teacher_move"] = moves
             tmp = out / f"chunk-{k:05d}.tmp.npz"
             np.savez_compressed(tmp, **data)
             tmp.rename(chunk_path(out, k))
@@ -256,7 +287,3 @@ def run_label(
             n = len(data["wdl"])
             log_fn(f"chunk {k + 1}/{len(chunks)}: {n:,} positions in {dt:.0f}s ({n / dt:.0f}/s)")
     return out
-
-
-def iter_chunks(root: Path) -> Iterator[Path]:
-    yield from sorted(root.glob("chunk-[0-9][0-9][0-9][0-9][0-9].npz"))

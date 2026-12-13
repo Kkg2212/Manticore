@@ -50,7 +50,6 @@ _i64p = ctypes.POINTER(ctypes.c_int64)
 _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     "hn_new": (ctypes.c_void_p, [ctypes.c_int, ctypes.c_int, ctypes.c_int64]),
     "hn_free": (None, [ctypes.c_void_p]),
-    "hn_clear_cache": (None, [ctypes.c_void_p]),
     "hn_set_params": (
         None,
         [ctypes.c_void_p, *[ctypes.c_double] * 6, ctypes.c_int, ctypes.c_int],
@@ -245,10 +244,6 @@ class NativeMCTS(MCTS):
         super().reset()
         if self._handle:
             self._lib.hn_reset(self._handle)
-
-    def clear_cache(self) -> None:
-        if self._handle:
-            self._lib.hn_clear_cache(self._handle)
 
     def check_tree(self) -> int:
         """0 if the tree's bookkeeping holds (tests); see ``hn_check_tree``."""

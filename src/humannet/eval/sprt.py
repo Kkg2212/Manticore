@@ -59,10 +59,6 @@ def llr(counts: Sequence[float], scores: Sequence[float], elo0: float, elo1: flo
     return n * (s1 - s0) * (2.0 * mean - s0 - s1) / (2.0 * var)
 
 
-def llr_trinomial(wins: int, draws: int, losses: int, elo0: float, elo1: float) -> float:
-    return llr((losses, draws, wins), TRINOMIAL_SCORES, elo0, elo1)
-
-
 def llr_pentanomial(pairs: Sequence[int], elo0: float, elo1: float) -> float:
     """``pairs[k]`` is the number of game pairs in which the candidate scored k / 2 points."""
     if len(pairs) != 5:

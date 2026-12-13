@@ -262,7 +262,7 @@ def test_clock_searches_are_planned_not_capped() -> None:
     assert limits.nodes is None and not limits.infinite  # time decides, not a node count
     assert limits.deadline is not None and limits.hard_deadline is not None
     soft, hard = limits.deadline - started, limits.hard_deadline - started
-    assert 0.5 < soft < 2.0 and soft < hard <= 0.2 * 60
+    assert 1.25 < soft < 5.0 and soft < hard <= 0.2 * 60  # time_scale 2.5
     assert note.startswith("info string thinking")
     # nearly out of time: a quick search capped at search.nodes, as before
     low = {"wtime": 1500, "btime": 20_000}

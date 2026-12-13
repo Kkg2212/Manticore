@@ -34,6 +34,7 @@ from humannet.ingest.game import (
     classify_speed,
     parse_movetext,
     parse_time_control,
+    quick_elos,
     split_pgn,
 )
 from humannet.ingest.session import IngestSession, PlayerIndex
@@ -250,15 +251,6 @@ def mentions_elite(raw: bytes, tokens: tuple[bytes, ...]) -> bool:
     return any(raw.find(token, 0, end) >= 0 for token in tokens)
 
 
-def _elo(raw: bytes, tag: bytes) -> int | None:
-    i = raw.find(tag)
-    if i < 0:
-        return None
-    start = i + len(tag)
-    value = raw[start : raw.find(b'"', start)]
-    return int(value) if value.isdigit() else None
-
-
 def default_workers() -> int:
     return max(1, min(8, (os.cpu_count() or 2) - 2))
 
@@ -305,9 +297,7 @@ def ingest_file(
         nonlocal scanned, screened, last
         for raw in iter_raw_games(path):
             scanned += 1
-            if elo_ok(
-                _elo(raw, b'[WhiteElo "'), _elo(raw, b'[BlackElo "'), floor
-            ) or mentions_elite(raw, tokens):
+            if elo_ok(*quick_elos(raw), floor) or mentions_elite(raw, tokens):
                 screened += 1
                 yield raw
             else:

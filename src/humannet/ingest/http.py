@@ -63,10 +63,6 @@ class RateLimiter:
         self.backoff_max = backoff_max
         self._backoff = backoff
 
-    @property
-    def current_backoff(self) -> float:
-        return self._backoff
-
     @contextmanager
     def slot(self) -> Iterator[None]:
         """Hold the app-wide request slot, after waiting out any pending pause."""

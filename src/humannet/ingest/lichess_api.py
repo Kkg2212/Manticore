@@ -27,7 +27,6 @@ from humannet.ingest.session import IngestSession, PlayerIndex
 log = logging.getLogger(__name__)
 
 API = "https://lichess.org/api"
-PERF_TYPES = frozenset({"ultraBullet", "bullet", "blitz", "rapid", "classical", "correspondence"})
 
 # Same mapping lichess uses for the PGN Termination header.
 TERMINATIONS = {

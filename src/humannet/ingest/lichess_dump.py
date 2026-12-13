@@ -29,6 +29,7 @@ from humannet.ingest.game import (
     classify_speed,
     normalize_date,
     parse_time_control,
+    quick_elos,
     split_pgn,
 )
 from humannet.ingest.http import HttpClient, HttpError
@@ -164,20 +165,6 @@ class GameSplitter:
             return []
         tail = self._buf[self._start :].rstrip()
         return [(self._start_frame, tail + b"\n")] if tail else []
-
-
-def _int_header(raw: bytes, tag: bytes) -> int | None:
-    i = raw.find(tag)
-    if i < 0:
-        return None
-    start = i + len(tag)
-    value = raw[start : raw.find(b'"', start)]
-    return int(value) if value.isdigit() else None
-
-
-def quick_elos(raw: bytes) -> tuple[int | None, int | None]:
-    """Both ratings straight from the raw game bytes, without parsing anything else."""
-    return _int_header(raw, b'[WhiteElo "'), _int_header(raw, b'[BlackElo "')
 
 
 def _as_int(value: str | None) -> int | None:

@@ -524,17 +524,6 @@ class MCTS:
             score[~mask] = -np.inf
         return int(score.argmax())
 
-    def _playouts(
-        self, board: chess.Board, root: Node, want: int, mask: np.ndarray | None
-    ) -> tuple[int, int, int]:
-        """Run up to ``want`` playouts and wait for them; returns (completed, sum of depths,
-        max depth)."""
-        batch, done, depth_sum, depth_max = self._gather(board, root, want, mask, None)
-        if len(batch):
-            batch.future = self.evaluator.submit(batch.planes, batch.players)
-            done += self._expand(batch)
-        return done, depth_sum, depth_max
-
     def _gather(
         self,
         board: chess.Board,

@@ -2,10 +2,11 @@
 
 # ♞ HumanNet
 
-**A chess engine that learned only from people.**
+**A chess engine pretrained on human games.**
 
 A neural network trained on 3.7 million human games: grandmasters, titled online players
-and over-the-board history from 1848 onwards. It never sees an engine's opinion. It plays
+and over-the-board history from 1848 onwards. Fine-tuning can use Stockfish evaluations
+and move choices from those positions. It plays
 through UCI, keeps learning from new games, and only replaces itself when a challenger
 proves it's better.
 
@@ -13,7 +14,7 @@ proves it's better.
 ![PyTorch](https://img.shields.io/badge/PyTorch-MPS%20%7C%20CUDA%20%7C%20CPU-EE4C2C?logo=pytorch&logoColor=white)
 ![UCI](https://img.shields.io/badge/protocol-UCI-2b2b2b)
 ![Tests](https://img.shields.io/badge/tests-478%20passing-2ea44f)
-![Training data](https://img.shields.io/badge/training%20data-100%25%20human-8A2BE2)
+![Training data](https://img.shields.io/badge/pretraining-human%20games-8A2BE2)
 
 [Quick start](#-quick-start) •
 [How it works](#-how-it-works) •
@@ -29,8 +30,8 @@ proves it's better.
 
 ## 🤔 Why?
 
-Most engines are trained to find the *best* move. HumanNet is trained to find the move a
-*strong human* would play, and to play it the way they would.
+HumanNet first learns to predict the move a strong human would play. Its strength-focused
+fine-tunes build on that policy. The figures below describe the original human-trained model.
 
 That changes what you get:
 
@@ -42,11 +43,8 @@ That changes what you get:
 - **It manages its clock.** It plans each move's thinking time from both clocks, the
   increment and the time control, and plays fast only when it is nearly out of time.
 
-> [!IMPORTANT]
-> **Human-only is a hard rule, and the tests enforce it.** Every training label (the move
-> played, the game result) comes from a game between humans. No engine labels positions,
-> generates moves or plays self-play games for training. Stockfish lives in `bench/` as a
-> benchmark opponent only, and a test fails if any training code so much as imports it.
+The optional offline labeller analyses positions from the training split. At play time
+HumanNet chooses moves with its own network, search, opening book and endgame tables.
 
 ---
 
@@ -138,7 +136,9 @@ can leak from training into evaluation, and a test enforces that.
 
 <br/>
 
-A 10-block, 128-filter ResNet with squeeze-excitation (3.5M parameters):
+The original checkpoint uses a 10-block, 128-filter ResNet with squeeze-excitation
+(3.5M parameters). The strength-training checkpoint uses 15 blocks and 192 filters
+(10.9M parameters). Both have these components:
 
 - **Policy head:** 4,672 logits, one per possible move (AlphaZero's 8×8×73 layout).
   Illegal moves are masked out.
@@ -152,8 +152,33 @@ result. AdamW, cosine schedule, bf16 on Apple's MPS. Training streams from disk 
 needs more than a few GB of RAM. Runs are fully resumable: a resumed run replays exactly
 the batches the original would have seen.
 
-The current model saw 317 million positions in 29.5 hours on an M5 MacBook, at about
+The original 10×128 model saw 317 million positions in 29.5 hours on an M5 MacBook, at about
 3,000 positions per second.
+
+For strength training, the 15×192 checkpoint at `models/checkpoints/step2-sf/best.pt`
+already incorporates engine win/draw/loss targets. The following experiment also trains
+the policy on the teacher's first move. The label directory retains both the played move
+and the teacher move. The configuration assigns 90% of the move target to the teacher.
+
+```sh
+humannet label --policy --positions 49152 --nodes 6000 --workers 5 --chunk-positions 2048 \
+  --set seed=66101 --out data/teacher-49k
+humannet train finetune --config config/teacher-policy.yaml \
+  --init models/checkpoints/step2-sf/best.pt --run-id teacher-policy-49k
+```
+
+The larger continuation uses a second sample of positions and 12,000 teacher nodes per
+position. Both configurations reserve the final three label chunks for validation.
+
+```sh
+humannet label --policy --positions 196608 --nodes 12000 --workers 6 --chunk-positions 4096 \
+  --set seed=347617 --out data/teacher-196k
+humannet train finetune --config config/teacher-policy.yaml --config config/teacher-policy-196k.yaml \
+  --init models/checkpoints/teacher-policy-49k/best.pt --run-id teacher-policy-196k
+```
+
+Use a new run ID for another experiment. The labeller needs an installed native Stockfish
+(`--stockfish PATH`). Old value-only chunks work with the default `train.sf_policy_mix=0`.
 
 </details>
 
@@ -215,6 +240,8 @@ against PyTorch to within 1e-3) and logged in `models/registry.json`.
 ---
 
 ## 📊 How strong is it?
+
+The historical accuracy and ladder numbers below refer to the original 10×128 model.
 
 All numbers are for the current best model (`v0001`) on held-out games it never trained on.
 
@@ -284,7 +311,7 @@ How long it thinks follows the clock. The options are the technical ones GUIs ex
 are played perfectly: the search scores them exactly and, at the root, plays the quickest
 win. The 3-4-5 piece set (about 1 GB) comes from
 <https://tablebase.lichess.ovh/tables/standard/> (folders `3-4-5-wdl` and `3-4-5-dtz`). They
-are lookup tables, not training data: the network still only learns from human games.
+provide exact endgame information during play.
 
 **Playing for a win.** When the engine stands better it steers away from repetitions,
 stalemates and drawn endgames (`search.draw_score`, 0.15 by default, scaled by how much
@@ -511,8 +538,8 @@ The tests cover what matters most:
   players who choose 1.b3 tend to win. It may open 1.b3 as White.
 - **It doesn't know the time control.** It overpredicts draws in online games (20% vs 14%)
   and underpredicts them over the board (27% vs 49%).
-- **The network is small.** At 3.5M parameters, accuracy had flattened by the end of
-  pretraining; a bigger network is the next lever, not more training.
+- **Human pretraining plateaued.** Accuracy flattened on the original 3.5M-parameter
+  network. The 10.9M-parameter checkpoint supports fine-tuning on engine labels.
 - **The first fine-tune didn't beat its parent.** The first live cycle came out 0.12
   points worse on every source and the gate rightly rejected it. A lower fine-tune learning
   rate is the likely fix.
@@ -532,8 +559,8 @@ The tests cover what matters most:
 - [lichess.org](https://lichess.org) for an open API and a public-domain game database.
 - [chess.com](https://www.chess.com) for its published-data API.
 - [python-chess](https://python-chess.readthedocs.io) for move generation, PGN and UCI.
-- [Stockfish](https://stockfishchess.org) as the benchmark opponent, and only that.
-- The players. Every move this engine knows, a human played first.
+- [Stockfish](https://stockfishchess.org) for offline teacher labels and as a benchmark opponent.
+- The players whose games supplied the pretraining data.
 
 <div align="center">
 <br/>

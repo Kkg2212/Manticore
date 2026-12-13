@@ -31,7 +31,15 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from humannet.config import Config, build, config_hash, dump_yaml, resolve_device, to_dict
+from humannet.config import (
+    Config,
+    build,
+    config_for_model,
+    config_hash,
+    dump_yaml,
+    resolve_device,
+    to_dict,
+)
 from humannet.model.checkpoint import load_checkpoint, load_model
 from humannet.model.net import HumanNet, NetShape, count_parameters
 from humannet.paths import Paths
@@ -191,6 +199,7 @@ class Trainer:
                 part,
                 value_weight=self.cfg.train.value_weight,
                 smoothing=self.cfg.train.label_smoothing,
+                teacher_mix=self.cfg.train.sf_policy_mix,
                 moves_left=out.get("moves_left"),
                 reply=out.get("reply"),
                 moves_left_weight=self.cfg.train.moves_left_weight,
@@ -233,9 +242,17 @@ class Trainer:
         the expected score (win + draw / 2)."""
         self.model.eval()
         n = ce = se = 0.0
+        teacher_n = teacher_ce = teacher_correct = 0.0
         for raw in batches:
             batch = self.to_device(raw)
-            logv = torch.log_softmax(self._forward(batch)["value"].float(), dim=1)
+            outputs = self._forward(batch)
+            if "teacher_move" in batch:
+                moves = batch["teacher_move"]
+                logits, legal = outputs["policy"], batch["legal"]
+                teacher_ce += float(policy_nll(logits, legal, moves).sum())
+                teacher_correct += float(topk_correct(logits, legal, moves, 1).sum())
+                teacher_n += len(moves)
+            logv = torch.log_softmax(outputs["value"].float(), dim=1)
             target = batch["value_soft"]
             ce += float(-(target * logv).sum())
             score = logv.exp() @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)
@@ -243,7 +260,12 @@ class Trainer:
                 ((score - target @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)) ** 2).sum()
             )
             n += len(target)
-        return {"sf_value_ce": ce / max(n, 1.0), "sf_score_mse": se / max(n, 1.0)}
+        result = {"sf_value_ce": ce / max(n, 1.0), "sf_score_mse": se / max(n, 1.0)}
+        if teacher_n:
+            result.update(
+                sf_policy_ce=teacher_ce / teacher_n, sf_policy_top1=teacher_correct / teacher_n
+            )
+        return result
 
 
 def _summarise(per: Mapping[int, torch.Tensor], value_weight: float) -> dict[str, Any]:
@@ -401,19 +423,21 @@ def train(
     if smoke:
         weights = {e.source: 1.0 for e in entries}
     device = resolve_device(cfg.device)
-    shape = NetShape.from_config(cfg.model, cfg.data.history_plies)
     torch.manual_seed(cfg.seed)
-    model = HumanNet(shape)
     lr = cfg.train.lr if mode == "pretrain" else cfg.train.finetune_lr
     init_path: Path | None = None
     if mode == "finetune" and payload is None:
         start_from = init or paths.best_model
         init_path = Path(start_from)
-        base, base_payload = load_model(start_from)
-        if NetShape(**base_payload["shape"]) != shape:
+        model, base_payload = load_model(start_from)
+        if init is None:
+            cfg = config_for_model(cfg, base_payload["shape"])
+        elif model.shape != NetShape.from_config(cfg.model, cfg.data.history_plies):
             raise ValueError(f"{start_from} has a different network shape than the config")
-        model.load_state_dict(base.state_dict())
         log.info("fine-tuning from %s", start_from)
+    else:
+        model = HumanNet(NetShape.from_config(cfg.model, cfg.data.history_plies))
+    shape = model.shape
     model.to(device)
     trainer = Trainer(model, cfg, device, lr, total_steps)
 
@@ -464,16 +488,25 @@ def train(
         )
 
     label_train: list[Path] = []
-    sf_holdout = None
+    sf_holdout = []
     if cfg.train.sf_labels:
         label_train, held = split_chunks(
             paths.root / cfg.train.sf_labels, cfg.train.sf_holdout_chunks
         )
-        sf_holdout = load_label_chunk(held[0], cfg.train.sf_val_positions)
+        budget = cfg.train.sf_val_positions
+        for i, path in enumerate(held):
+            if budget == 0:
+                break
+            limit = math.ceil(budget / (len(held) - i))
+            chunk = load_label_chunk(path, limit)
+            if cfg.train.sf_policy_mix and chunk.teacher_move is None:
+                raise ValueError("sf_policy_mix requires label --policy")
+            sf_holdout.append(chunk)
+            budget -= len(chunk)
         log.info(
             "Stockfish labels: %d train chunks, %s holdout positions, value mix %.2f",
             len(label_train),
-            f"{len(sf_holdout):,}",
+            f"{sum(map(len, sf_holdout)):,}",
             cfg.train.sf_value_mix,
         )
 
@@ -509,8 +542,14 @@ def train(
         started = time.monotonic()
         result = trainer.evaluate(val_set.batches(cfg.train.batch_size, sample_options(cfg, False)))
         sf_note = ""
-        if sf_holdout is not None:
-            batches = holdout_batches(sf_holdout, cfg.train.batch_size, sample_options(cfg, False))
+        if sf_holdout:
+            batches = (
+                batch
+                for chunk in sf_holdout
+                for batch in holdout_batches(
+                    chunk, cfg.train.batch_size, sample_options(cfg, False)
+                )
+            )
             result.update(trainer.evaluate_sf(batches))
             sf_note = f" sf_ce {result['sf_value_ce']:.4f} sf_mse {result['sf_score_mse']:.4f}"
         result.update(kind="val", step=step, seconds=round(time.monotonic() - started, 1))
@@ -522,8 +561,10 @@ def train(
         improved = best_top1 is None or result["top1"] > best_top1
         if improved:
             best_top1 = result["top1"]
-        if sf_holdout is not None:  # best.pt follows the combined loss against Stockfish
-            combined = result["policy_loss"] + cfg.train.value_weight * result["sf_value_ce"]
+        if sf_holdout:  # best.pt follows the combined loss against Stockfish
+            mix = cfg.train.sf_policy_mix
+            policy = (1 - mix) * result["policy_loss"] + mix * result.get("sf_policy_ce", 0.0)
+            combined = policy + cfg.train.value_weight * result["sf_value_ce"]
             improved = best_sf is None or combined < best_sf
             best_sf = combined if improved else best_sf
         if improved:

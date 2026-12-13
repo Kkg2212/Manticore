@@ -381,7 +381,13 @@ class UciEngine:
             fullmove=board.fullmove_number,
             base_ms=self._clock_base or None,
         )
-        plan = plan_move(clock, self.values["MoveOverhead"])
+        search = self.cfg.search
+        plan = plan_move(
+            clock,
+            self.values["MoveOverhead"],
+            scale=search.time_scale,
+            hard_factor=search.time_hard_factor,
+        )
         limits = SearchLimits(
             nodes=self.cfg.search.nodes if plan.emergency else None,
             deadline=now + plan.soft_ms / 1000,

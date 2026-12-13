@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 import chess
 
 RESULTS = ("1-0", "0-1", "1/2-1/2")
-SPEEDS = ("ultrabullet", "bullet", "blitz", "rapid", "classical", "correspondence")
 
 _HEADER_RE = re.compile(r'^\[([A-Za-z0-9_]+)\s+"((?:[^"\\]|\\.)*)"\]\s*$')
 _TOKEN_RE = re.compile(
@@ -127,6 +126,20 @@ def classify_speed(base: int | None, increment: int) -> str:
     if estimate < 1500:
         return "rapid"
     return "classical"
+
+
+def _int_header(raw: bytes, tag: bytes) -> int | None:
+    i = raw.find(tag)
+    if i < 0:
+        return None
+    start = i + len(tag)
+    value = raw[start : raw.find(b'"', start)]
+    return int(value) if value.isdigit() else None
+
+
+def quick_elos(raw: bytes) -> tuple[int | None, int | None]:
+    """Both ratings straight from the raw game bytes, without parsing anything else."""
+    return _int_header(raw, b'[WhiteElo "'), _int_header(raw, b'[BlackElo "')
 
 
 def parse_headers(text: str) -> dict[str, str]:

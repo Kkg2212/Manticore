@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 
@@ -88,3 +89,13 @@ def test_promote_refuses_to_replace_a_best_model_without_force(
     model.write_bytes(b"")
     assert main(["promote", "--model", str(model)]) == 2
     assert "already the best model" in capsys.readouterr().err
+
+
+def test_time_control_argument() -> None:
+    from humannet.cli import _time_control
+
+    assert _time_control("10+0.1") == (10.0, 0.1)
+    assert _time_control("60") == (60.0, 0.0)
+    for bad in ("x+1", "0+1", "5+-1"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _time_control(bad)

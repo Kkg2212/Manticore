@@ -85,3 +85,11 @@ def test_nearly_out_of_time_moves_fast() -> None:
     # an increment buys a little more, never more than half of what is left
     plan = plan_move(Clock(500, 1000, base_ms=60_000), 30)
     assert plan.emergency and plan.hard_ms <= 0.5 * 470
+
+
+def test_scale_and_hard_factor() -> None:
+    clock = Clock(own_ms=180_000, own_inc_ms=2000, fullmove=20)
+    plain = plan_move(clock)
+    more = plan_move(clock, scale=1.5, hard_factor=2.0)
+    assert more.soft_ms == pytest.approx(1.5 * plain.soft_ms)
+    assert more.hard_ms == pytest.approx(2.0 * more.soft_ms)

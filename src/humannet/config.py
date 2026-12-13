@@ -188,10 +188,13 @@ class TrainConfig:
     # When set, training batches come from the labelled positions instead of the shards.
     sf_labels: str = ""
     sf_value_mix: float = _bounded(0.8, ge=0, le=1)  # share of Stockfish WDL in the target
+    sf_policy_mix: float = _bounded(0.0, ge=0, le=1)  # teacher share of move target
     sf_holdout_chunks: int = _bounded(1, ge=1)  # label chunks kept out for validation
     sf_val_positions: int = _bounded(20_000, ge=1)
 
     def validate(self) -> None:
+        if self.sf_policy_mix and not self.sf_labels:
+            raise ConfigError("train.sf_policy_mix requires train.sf_labels from label --policy")
         w = self.policy_result_weights
         if len(w) != 3 or min(w) < 0 or max(w) <= 0:
             raise ConfigError(
@@ -218,6 +221,8 @@ class SearchConfig:
     twofold_draw: bool = True
     syzygy_path: str = "auto"
     native: bool = True
+    time_scale: float = _bounded(2.5, gt=0)
+    time_hard_factor: float = _bounded(4.0, ge=1)
 
 
 CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})
@@ -338,6 +343,13 @@ class Config:
     eval: EvalConfig = field(default_factory=EvalConfig)
     bench: BenchConfig = field(default_factory=BenchConfig)
     book: BookConfig = field(default_factory=BookConfig)
+
+
+def config_for_model(cfg: Config, shape: Mapping[str, Any]) -> Config:
+    """Use a saved network's architecture and preserve the requested training settings."""
+    model = build(ModelConfig, {k: v for k, v in shape.items() if k != "history_plies"})
+    data = dataclasses.replace(cfg.data, history_plies=shape["history_plies"])
+    return dataclasses.replace(cfg, model=model, data=data)
 
 
 def load_config(

@@ -1,0 +1,10 @@
+# Step 2: a bigger network (15x192, about 3x the parameters of 10x128), with the rating gap
+# fed to the value head. Search speed on the Neural Engine is about 37% lower than 10x128.
+# Layer it with: --config config/step2.yaml
+model:
+  blocks: 15
+  filters: 192
+  value_rating_diff: true
+train:
+  checkpoint_every: 10000
+  val_every: 10000

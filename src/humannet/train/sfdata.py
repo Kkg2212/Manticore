@@ -2,8 +2,8 @@
 
 A batch is the usual :func:`~humannet.prep.dataset.make_batch` dict plus ``value_soft``
 (B, 3) float32, the value target in value-head order (win, draw, loss for the mover):
-``mix`` x Stockfish's WDL + (1 - ``mix``) x the game's actual result. The policy target is
-still the human move.
+``mix`` x Stockfish's WDL + (1 - ``mix``) x the game's actual result. Chunks made with --policy
+also carry the teacher move.
 
 Chunks are read in a fresh random order every epoch (worker ``w`` of ``W`` takes every
 ``W``-th), and each chunk's positions in random order. The last ``holdout`` chunks are kept
@@ -33,6 +33,7 @@ class LabelChunk:
     history: np.ndarray
     context: np.ndarray
     wdl: np.ndarray  # (N, 3) float32, rows sum to 1
+    teacher_move: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.records)
@@ -46,7 +47,10 @@ def load_label_chunk(path: Path, limit: int | None = None) -> LabelChunk:
             records[name] = data[name][:n]
         wdl = data["wdl"][:n].astype(np.float32)
         wdl /= wdl.sum(1, keepdims=True).clip(min=1.0)
-        return LabelChunk(records, data["history"][:n], data["context"][:n].astype(np.int64), wdl)
+        teacher = data["teacher_move"][:n].astype(np.int64) if "teacher_move" in data else None
+        return LabelChunk(
+            records, data["history"][:n], data["context"][:n].astype(np.int64), wdl, teacher
+        )
 
 
 def split_chunks(root: Path, holdout: int) -> tuple[list[Path], list[Path]]:
@@ -69,6 +73,8 @@ def label_batch(
     records = chunk.records[idx]
     history = chunk.history[idx, :depth] if depth else None
     batch = make_batch(records, history, options, rng, context=chunk.context[idx])
+    if chunk.teacher_move is not None:
+        batch["teacher_move"] = torch.from_numpy(chunk.teacher_move[idx])
     played = _ONE_HOT[2 - records["result"].astype(np.int64)]
     batch["value_soft"] = torch.from_numpy(mix * chunk.wdl[idx] + (1.0 - mix) * played)
     return batch
@@ -102,18 +108,37 @@ class LabelDataset(IterableDataset):
         worker, workers = (info.id, info.num_workers) if info else (0, 1)
         rng = np.random.default_rng(stable_seed(self.seed, "sflabels", self.segment, worker))
         epoch = 0
+        parts: list[dict[str, torch.Tensor]] = []
+        needed = self.batch_size
         while True:
             order = np.random.default_rng(
                 stable_seed(self.seed, "sflabel-epoch", self.segment, epoch)
             ).permutation(len(self.chunks))
             mine = order[worker::workers] if len(order) >= workers else order
+            rows = 0
             for k in mine:
                 chunk = load_label_chunk(self.chunks[int(k)])
                 perm = rng.permutation(len(chunk))
-                for lo in range(0, len(perm) - self.batch_size + 1, self.batch_size):
-                    yield label_batch(
-                        chunk, perm[lo : lo + self.batch_size], self.options, self.mix, rng
-                    )
+                rows += len(perm)
+                # Preserve the batch sequence for existing value-only checkpoints.
+                if chunk.teacher_move is None and len(perm) >= self.batch_size:
+                    perm = perm[: len(perm) // self.batch_size * self.batch_size]
+                offset = 0
+                while offset < len(perm):
+                    idx = perm[offset : offset + needed]
+                    parts.append(label_batch(chunk, idx, self.options, self.mix, rng))
+                    offset += len(idx)
+                    needed -= len(idx)
+                    if not needed:
+                        yield (
+                            parts[0]
+                            if len(parts) == 1
+                            else {key: torch.cat([part[key] for part in parts]) for key in parts[0]}
+                        )
+                        parts = []
+                        needed = self.batch_size
+            if not rows:
+                raise ValueError("no training positions in label chunks assigned to this worker")
             epoch += 1
 
 

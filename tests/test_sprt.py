@@ -16,7 +16,6 @@ from humannet.eval.sprt import (
     expected_score,
     llr,
     llr_pentanomial,
-    llr_trinomial,
 )
 
 
@@ -64,11 +63,11 @@ def test_bounds_for_five_percent_errors() -> None:
 def test_llr_matches_the_closed_form() -> None:
     # W = D = L: mean 0.5, variance 1/6, so LLR = 300 (s1 - s0)(1 - s0 - s1) / (1/3)
     # = -900 (s1 - 0.5)^2 with s1 = 1 / (1 + 10^(-1/40)).
-    assert llr_trinomial(100, 100, 100, 0, 10) == pytest.approx(-0.18629196140, abs=1e-9)
+    assert llr((100, 100, 100), TRINOMIAL_SCORES, 0, 10) == pytest.approx(-0.18629196140, abs=1e-9)
     # 60 wins, 20 draws, 20 losses: mean 0.7, variance 0.6*0.09 + 0.2*0.04 + 0.2*0.49 = 0.16.
     s0, s1 = 0.5, expected_score(10)
     expected = 100 * (s1 - s0) * (1.4 - s0 - s1) / 0.32
-    assert llr_trinomial(60, 20, 20, 0, 10) == pytest.approx(expected, rel=1e-12)
+    assert llr((20, 20, 60), TRINOMIAL_SCORES, 0, 10) == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -87,9 +86,11 @@ def test_llr_agrees_with_the_exact_likelihood_ratio(counts, scores) -> None:
 
 
 def test_llr_direction_and_pentanomial() -> None:
-    assert llr_trinomial(60, 30, 10, 0, 10) > 0 > llr_trinomial(10, 30, 60, 0, 10)
-    assert llr_trinomial(5, 0, 0, 0, 10) > 0  # floored counts keep it finite
-    assert llr_trinomial(0, 0, 0, 0, 10) == 0.0
+    assert (
+        llr((10, 30, 60), TRINOMIAL_SCORES, 0, 10) > 0 > llr((60, 30, 10), TRINOMIAL_SCORES, 0, 10)
+    )
+    assert llr((0, 0, 5), TRINOMIAL_SCORES, 0, 10) > 0  # floored counts keep it finite
+    assert llr((0, 0, 0), TRINOMIAL_SCORES, 0, 10) == 0.0
     assert llr_pentanomial([0, 2, 10, 6, 2], 0, 10) > 0
     with pytest.raises(ValueError):
         llr_pentanomial([1, 2, 3], 0, 10)
