@@ -1,0 +1,3 @@
+wasm/manticore.js linguist-generated
+bench/stockfish.js linguist-vendored
+*.wasm binary

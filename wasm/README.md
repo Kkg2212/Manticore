@@ -1,6 +1,6 @@
 # Manticore in WebAssembly
 
-`dist/manticore.js` + `dist/manticore.wasm`: the best model as a standalone UCI engine, packaged
+`manticore.js` + `manticore.wasm`: the best model as a standalone UCI engine, packaged
 the way Stockfish.js is. No Python, PyTorch or ONNX Runtime needed: the network weights
 (float16, 22 MB) are inside the `.wasm`. Keep the two files together and named as they are;
 the loader looks for the `.wasm` next to itself.
@@ -24,7 +24,7 @@ load it; Safari 27 does not. It changes nothing when the network runs on the GPU
 **Node** (UCI on stdin/stdout, like `node stockfish.js`):
 
 ```sh
-node wasm/dist/manticore.js
+node wasm/manticore.js
 ```
 
 A GUI or python-chess can run `node /full/path/to/manticore.js` as the engine command.

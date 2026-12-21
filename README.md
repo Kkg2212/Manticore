@@ -4,11 +4,11 @@ Manticore is a UCI chess engine trained on human games. A neural network
 ranks candidate moves and evaluates positions. Monte Carlo tree search explores
 the most promising lines within the time available on the clock.
 
-[Installation](#installation) · [Play](#play) · [Training](#training) · [Benchmarks](#benchmarks) · [Development](#development)
+[Installation](#installation) · [Play](#play) · [WebAssembly](#webassembly) · [Training](#training) · [Benchmarks](#benchmarks) · [Development](#development) · [License](#license)
 
-Run the native engine in a chess GUI or build the [WebAssembly version](wasm/README.md)
-for Node.js and browsers. The browser build supports WebGPU acceleration and
-falls back to the CPU if the GPU becomes unavailable.
+Run the native engine in a chess GUI, or use the ready-made
+[WebAssembly engine](wasm) in Node.js or a browser. The browser build supports
+WebGPU acceleration and falls back to the CPU if the GPU becomes unavailable.
 
 ## Installation
 
@@ -23,9 +23,9 @@ uv run manticore --help
 ```
 
 > [!IMPORTANT]
-> The repository includes the engine and training code. **Trained weights are required
-> for play** and must be supplied separately. Use a compatible
-> checkpoint or [train a model](#training).
+> The native engine needs **trained weights**, which are not in the repository. Use a
+> compatible checkpoint or [train a model](#training). The [WebAssembly engine](#webassembly)
+> already contains a trained network and runs without any setup.
 
 ## Play
 
@@ -50,6 +50,21 @@ including GPU selection and batch size.
 
 Use the engine for offline play, analysis or permitted bot games. Keep engine
 assistance out of live human competition.
+
+## WebAssembly
+
+The [`wasm`](wasm) folder contains a prebuilt engine in two files,
+[`manticore.js`](wasm/manticore.js) and [`manticore.wasm`](wasm/manticore.wasm). The
+network weights are inside the `.wasm`, so Python, PyTorch and a model download are not
+needed. Keep the two files together in the same folder.
+
+```sh
+node wasm/manticore.js     # speaks UCI on stdin/stdout, like `node stockfish.js`
+```
+
+In a browser, load `manticore.js` as a Web Worker and send it UCI commands. The
+[WebAssembly guide](wasm/README.md) covers browser use, GPU settings and how to rebuild
+the files from your own model.
 
 ## Training
 
@@ -131,3 +146,7 @@ tools and [UCI implementation](src/manticore/engine/uci.py). See the
 Manticore uses [PyTorch](https://pytorch.org/) for training and
 [python-chess](https://github.com/niklasf/python-chess) for chess rules and game
 formats. The benchmark uses [Stockfish.js](https://github.com/nmrugg/stockfish.js).
+
+## License
+
+Manticore is released under the [MIT License](LICENSE).

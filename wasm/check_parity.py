@@ -60,7 +60,7 @@ def main() -> None:
         out = args.output.read_text()
     else:
         out = subprocess.run(
-            ["node", str(ROOT / "wasm/dist/manticore.js")],
+            ["node", str(ROOT / "wasm/manticore.js")],
             input=script,
             capture_output=True,
             text=True,
