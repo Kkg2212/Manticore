@@ -48,7 +48,10 @@ static const uint8_t WEIGHTS[] = {
 
 /* config/default.yaml, search: */
 #define CFG_NODES 400
-#define CFG_C_PUCT 0.8 /* default.yaml has 1.2 (tuned for ~1,400 nodes); 0.8 is +26 Elo at WASM node counts */
+/* c_puct: default.yaml has 1.2 (tuned for ~1,400 nodes). On the CPU (~100 nodes a move at 200 ms)
+ * 0.8 is +26 Elo over 1.2; on the GPU (~800 nodes) 1.2 is +26 over 0.8 (self-play, 80 games). */
+#define CFG_C_PUCT_CPU 0.8
+#define CFG_C_PUCT_GPU 1.2
 #define CFG_FPU 0.25
 #define CFG_C_FACTOR 0.0
 #define CFG_C_BASE 19652.0
@@ -498,14 +501,15 @@ static void finish_batch(int b, int n) {
  * (value x 100). Changing them clears the cache, whose priors depend on the temperature. */
 static struct {
     double cpuct, fpu, temp;
-} tune = {CFG_C_PUCT, CFG_FPU, CFG_TEMPERATURE};
+} tune = {0, CFG_FPU, CFG_TEMPERATURE}; /* cpuct 0: by backend */
 
 static void *search_main(void *arg) {
     (void)arg;
     Job *j = &job;
     Limits *l = &j->limits;
     double started = now_ms();
-    hn_set_params(S, tune.cpuct, tune.fpu, CFG_C_BASE, CFG_C_FACTOR, tune.temp, CFG_DRAW_SCORE, CFG_TWOFOLD, 0);
+    double cpuct = tune.cpuct > 0 ? tune.cpuct : nn_gpu_state() == 1 ? CFG_C_PUCT_GPU : CFG_C_PUCT_CPU;
+    hn_set_params(S, cpuct, tune.fpu, CFG_C_BASE, CFG_C_FACTOR, tune.temp, CFG_DRAW_SCORE, CFG_TWOFOLD, 0);
     int64_t reused = hn_set_position(S, j->fen, j->moves, j->nmoves, CFG_MAX_TREE);
     (void)reused;
     if (reused < 0) {
@@ -743,7 +747,7 @@ static void cmd_setoption(char *rest) {
     else if (!strcasecmp(name, "MoveOverhead")) opt.overhead = (int)clampd(v, 0, 10000);
     else if (!strcasecmp(name, "Batch")) opt.batch = (int)clampd(v, 0, MAX_BATCH);
     else if (!strcasecmp(name, "GPU")) nn_gpu_enable(strncasecmp(value, "false", 5) != 0);
-    else if (!strcasecmp(name, "CPuct")) tune.cpuct = clampd(v, 1, 1000) / 100.0, hn_reset(S);
+    else if (!strcasecmp(name, "CPuct")) tune.cpuct = clampd(v, 0, 1000) / 100.0, hn_reset(S);
     else if (!strcasecmp(name, "FPU")) tune.fpu = clampd(v, 0, 200) / 100.0, hn_reset(S);
     else if (!strcasecmp(name, "PolicyTemp")) tune.temp = clampd(v, 10, 500) / 100.0, hn_reset(S);
     else if (!strcasecmp(name, "UCI_ShowWDL")) {
@@ -818,7 +822,7 @@ static int handle(char *line) {
         emit("option name UCI_ShowWDL type check default true");
         emit("option name Batch type spin default 0 min 0 max %d", MAX_BATCH); /* 0: 4 on the CPU, 16 on the GPU */
         emit("option name GPU type check default true");
-        emit("option name CPuct type spin default %d min 1 max 1000", (int)(CFG_C_PUCT * 100 + 0.5));
+        emit("option name CPuct type spin default 0 min 0 max 1000"); /* x100; 0: 80 on the CPU, 120 on the GPU */
         emit("option name FPU type spin default %d min 0 max 200", (int)(CFG_FPU * 100 + 0.5));
         emit("option name PolicyTemp type spin default %d min 10 max 500", (int)(CFG_TEMPERATURE * 100 + 0.5));
         emit("uciok");

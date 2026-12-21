@@ -672,7 +672,17 @@ int nn_eval_begin(int slot, const float *planes, int n) {
 static int gpu_finish(int slot, int n, float *logits, float *wdl) {
     gbusy[slot] = 0;
     int r;
-    while ((r = atomic_load(&gflag[slot])) == 0) emscripten_futex_wait((void *)&gflag[slot], 0, 1000.0);
+    double t0 = emscripten_get_now();
+    while ((r = atomic_load(&gflag[slot])) == 0) {
+        emscripten_futex_wait((void *)&gflag[slot], 0, 100.0);
+        /* Watchdog: a GPU that has not answered in 5 s (a hung driver or device) is switched
+         * off and the batch goes to the CPU, rather than the engine freezing. */
+        if (emscripten_get_now() - t0 > 5000.0) {
+            MAIN_THREAD_ASYNC_EM_ASM({ Module["hnOut"]("info string GPU timed out, using the CPU"); });
+            r = -1;
+            break;
+        }
+    }
     if (r != 1) {
         atomic_store(&gpu_state, -1);
         return 0;

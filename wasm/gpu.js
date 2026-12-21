@@ -9,13 +9,16 @@
 (function () {
   if (typeof ENVIRONMENT_IS_PTHREAD !== "undefined" && ENVIRONMENT_IS_PTHREAD) return;
 
-  var WG = `
+  function gemmCode(half, halfAC) { return `
 struct GemmP { M: u32, K4: u32, N4: u32, relu: u32, bias: u32, sa: u32, sb: u32, sc: u32 }
 @group(0) @binding(0) var<uniform> p: GemmP;
-@group(0) @binding(1) var<storage, read> A: array<vec4f>;
-@group(0) @binding(2) var<storage, read> B: array<vec4f>;
+@group(0) @binding(1) var<storage, read> A: array<${halfAC ? "vec2u" : "vec4f"}>;
+@group(0) @binding(2) var<storage, read> B: array<${half ? "vec2u" : "vec4f"}>;
 @group(0) @binding(3) var<storage, read> bias: array<vec4f>;
-@group(0) @binding(4) var<storage, read_write> C: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> C: array<${halfAC ? "vec2u" : "vec4f"}>;
+fn ldA(i: u32) -> vec4f { ${halfAC ? "let h = A[i]; return vec4f(unpack2x16float(h.x), unpack2x16float(h.y));" : "return A[i];"} }
+fn stC(i: u32, v: vec4f) { ${halfAC ? "C[i] = vec2u(pack2x16float(v.xy), pack2x16float(v.zw));" : "C[i] = v;"} }
+fn ldB(i: u32) -> vec4f { ${half ? "let h = B[i]; return vec4f(unpack2x16float(h.x), unpack2x16float(h.y));" : "return B[i];"} }
 var<workgroup> As: array<f32, 1024>; // [k][row]
 var<workgroup> Bs: array<array<vec4f, 16>, 16>; // [k][column group of 4]
 // C[z] (M x N) = A[z] (M x K) * B[z] (K x N) (+ bias, ReLU); a 64 x 64 tile per workgroup,
@@ -34,14 +37,14 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u
   let bn = tid % 16u;
   for (var k4 = 0u; k4 < p.K4; k4 += 4u) {
     var av = vec4f(0.0);
-    if (m0 + arow < p.M) { av = A[a0 + (m0 + arow) * p.K4 + k4 + aq]; }
+    if (m0 + arow < p.M) { av = ldA(a0 + (m0 + arow) * p.K4 + k4 + aq); }
     let kk = aq * 4u;
     As[kk * 64u + arow] = av.x;
     As[(kk + 1u) * 64u + arow] = av.y;
     As[(kk + 2u) * 64u + arow] = av.z;
     As[(kk + 3u) * 64u + arow] = av.w;
     var bv = vec4f(0.0);
-    if (n0 + bn < p.N4) { bv = B[b0 + (k4 * 4u + bk) * p.N4 + n0 + bn]; }
+    if (n0 + bn < p.N4) { bv = ldB(b0 + (k4 * 4u + bk) * p.N4 + n0 + bn); }
     Bs[bk][bn] = bv;
     workgroupBarrier();
     for (var k = 0u; k < 16u; k++) {
@@ -63,10 +66,11 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u
     if (r + i < p.M) {
       var v = o[i];
       if (p.relu != 0u) { v = max(v, vec4f(0.0)); }
-      C[c0 + (r + i) * p.N4 + n] = v;
+      stC(c0 + (r + i) * p.N4 + n, v);
     }
   }
-}`;
+}`; }
+
 
   var CONV_IN = `
 struct P { rows: u32, cin: u32, np4: u32, pad: u32 }
@@ -102,53 +106,48 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
 struct P { tiles: u32, c4: u32, pad0: u32, pad1: u32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> x: array<vec4f>;
-@group(0) @binding(2) var<storage, read_write> v: array<vec4f>;
-// V = B^T d B for one 6x6 patch (4 channels) of a 4x4 output tile.
+@group(0) @binding(2) var<storage, read_write> v: array<vec2u>; // float16 x 4
+const BT = array<array<f32, 6>, 6>(
+  array<f32, 6>(4.0, 0.0, -5.0, 0.0, 1.0, 0.0), array<f32, 6>(0.0, -4.0, -4.0, 1.0, 1.0, 0.0),
+  array<f32, 6>(0.0, 4.0, -4.0, -1.0, 1.0, 0.0), array<f32, 6>(0.0, -2.0, -1.0, 2.0, 1.0, 0.0),
+  array<f32, 6>(0.0, 2.0, -1.0, -2.0, 1.0, 0.0), array<f32, 6>(0.0, 4.0, 0.0, -5.0, 0.0, 1.0));
+fn bt(r: u32, x0: vec4f, x1: vec4f, x2: vec4f, x3: vec4f, x4: vec4f, x5: vec4f) -> vec4f {
+  let c = BT[r];
+  return c[0] * x0 + c[1] * x1 + c[2] * x2 + c[3] * x3 + c[4] * x4 + c[5] * x5;
+}
+fn ld(pos: u32, yy: i32, xx: i32, c: u32) -> vec4f {
+  if (yy < 0 || yy > 7 || xx < 0 || xx > 7) { return vec4f(0.0); }
+  return x[(pos * 64u + u32(yy * 8 + xx)) * p.c4 + c];
+}
+// V = B^T d B for one 6x6 patch (4 channels) of a 4x4 output tile; one thread per row r of V
+// (few registers, 6x the threads; the repeated loads hit the cache).
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x;
-  if (i >= p.tiles * p.c4) { return; }
-  let t = i / p.c4; let c = i % p.c4;
-  let pos = t / 4u; let ty = i32((t / 2u) % 2u); let tx = i32(t % 2u);
-  var d: array<vec4f, 36>;
-  for (var r = 0; r < 6; r++) {
-    for (var k = 0; k < 6; k++) {
-      let yy = 4 * ty - 1 + r; let xx = 4 * tx - 1 + k;
-      var val = vec4f(0.0);
-      if (yy >= 0 && yy <= 7 && xx >= 0 && xx <= 7) { val = x[(pos * 64u + u32(yy * 8 + xx)) * p.c4 + c]; }
-      d[r * 6 + k] = val;
-    }
-  }
-  var q: array<vec4f, 36>;
-  for (var k = 0; k < 6; k++) {
-    let x0 = d[k]; let x1 = d[6 + k]; let x2 = d[12 + k]; let x3 = d[18 + k]; let x4 = d[24 + k]; let x5 = d[30 + k];
-    q[k] = 4.0 * x0 - 5.0 * x2 + x4;
-    q[6 + k] = x3 + x4 - 4.0 * (x1 + x2);
-    q[12 + k] = 4.0 * (x1 - x2) - x3 + x4;
-    q[18 + k] = 2.0 * (x3 - x1) - x2 + x4;
-    q[24 + k] = 2.0 * (x1 - x3) - x2 + x4;
-    q[30 + k] = 4.0 * x1 - 5.0 * x3 + x5;
-  }
   let stride = p.tiles * p.c4;
-  let base = t * p.c4 + c;
-  for (var r = 0; r < 6; r++) {
-    let x0 = q[r * 6]; let x1 = q[r * 6 + 1]; let x2 = q[r * 6 + 2]; let x3 = q[r * 6 + 3]; let x4 = q[r * 6 + 4]; let x5 = q[r * 6 + 5];
-    let o = u32(r * 6) * stride + base;
-    v[o] = 4.0 * x0 - 5.0 * x2 + x4;
-    v[o + stride] = x3 + x4 - 4.0 * (x1 + x2);
-    v[o + 2u * stride] = 4.0 * (x1 - x2) - x3 + x4;
-    v[o + 3u * stride] = 2.0 * (x3 - x1) - x2 + x4;
-    v[o + 4u * stride] = 2.0 * (x1 - x3) - x2 + x4;
-    v[o + 5u * stride] = 4.0 * x1 - 5.0 * x3 + x5;
+  let i = g.x;
+  if (i >= 6u * stride) { return; }
+  let r = i / stride; let rem = i % stride;
+  let t = rem / p.c4; let c = rem % p.c4;
+  let pos = t / 4u; let y0 = 4 * i32((t / 2u) % 2u) - 1; let x0 = 4 * i32(t % 2u) - 1;
+  var e: array<vec4f, 6>;
+  for (var k = 0; k < 6; k++) {
+    e[k] = bt(r, ld(pos, y0, x0 + k, c), ld(pos, y0 + 1, x0 + k, c), ld(pos, y0 + 2, x0 + k, c),
+              ld(pos, y0 + 3, x0 + k, c), ld(pos, y0 + 4, x0 + k, c), ld(pos, y0 + 5, x0 + k, c));
+  }
+  let o = r * 6u * stride + rem;
+  for (var j = 0u; j < 6u; j++) {
+    let w = bt(j, e[0], e[1], e[2], e[3], e[4], e[5]);
+    v[o + j * stride] = vec2u(pack2x16float(w.xy), pack2x16float(w.zw));
   }
 }`;
 
   var WINO_OUT = `
 struct P { tiles: u32, c4: u32, relu: u32, pad: u32 }
 @group(0) @binding(0) var<uniform> p: P;
-@group(0) @binding(1) var<storage, read> m: array<vec4f>;
+@group(0) @binding(1) var<storage, read> mh: array<vec2u>; // float16 x 4
 @group(0) @binding(2) var<storage, read> b: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> o: array<vec4f>;
+fn ldm(i: u32) -> vec4f { let h = mh[i]; return vec4f(unpack2x16float(h.x), unpack2x16float(h.y)); }
 // Y = A^T M A + bias (+ ReLU) for one 4x4 output tile, 4 channels.
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) g: vec3u) {
@@ -160,8 +159,8 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   let base = t * p.c4 + c;
   var s: array<vec4f, 24>;
   for (var k = 0u; k < 6u; k++) {
-    let m0 = m[k * stride + base]; let m1 = m[(6u + k) * stride + base]; let m2 = m[(12u + k) * stride + base];
-    let m3 = m[(18u + k) * stride + base]; let m4 = m[(24u + k) * stride + base]; let m5 = m[(30u + k) * stride + base];
+    let m0 = ldm(k * stride + base); let m1 = ldm((6u + k) * stride + base); let m2 = ldm((12u + k) * stride + base);
+    let m3 = ldm((18u + k) * stride + base); let m4 = ldm((24u + k) * stride + base); let m5 = ldm((30u + k) * stride + base);
     let p12 = m1 + m2; let n12 = m1 - m2; let p34 = m3 + m4; let n34 = m3 - m4;
     s[k] = m0 + p12 + p34;
     s[6u + k] = n12 + 2.0 * n34;
@@ -185,23 +184,32 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   var SE = `
 struct P { F: u32, H: u32, pad0: u32, pad1: u32 }
 @group(0) @binding(0) var<uniform> p: P;
-@group(0) @binding(1) var<storage, read> u: array<f32>;
-@group(0) @binding(2) var<storage, read_write> x: array<f32>;
+@group(0) @binding(1) var<storage, read> u: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> gate: array<f32>;
 @group(0) @binding(3) var<storage, read> w1: array<f32>;
 @group(0) @binding(4) var<storage, read> b1: array<f32>;
 @group(0) @binding(5) var<storage, read> w2: array<f32>;
 @group(0) @binding(6) var<storage, read> b2: array<f32>;
+var<workgroup> part: array<vec4f, 256>;
 var<workgroup> s: array<f32, 256>;
 var<workgroup> h: array<f32, 256>;
-// Squeeze-excitation and the residual for one position: x = relu(u * se(u) + x).
+// Squeeze-excitation gate for one position: sigmoid(fc2(relu(fc1(mean over squares of u)))).
+// The mean is taken by 4 threads per 4 channels (16 squares each), then summed.
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u) {
   let t = l.x;
-  let base = wg.x * 64u * p.F;
-  if (t < p.F) {
-    var a = 0.0;
-    for (var q = 0u; q < 64u; q++) { a += u[base + q * p.F + t]; }
-    s[t] = a * (1.0 / 64.0);
+  let F4 = p.F / 4u;
+  let base = wg.x * 64u * F4;
+  if (t < 4u * F4) {
+    let c4 = t % F4; let sg = t / F4;
+    var a = vec4f(0.0);
+    for (var q = 0u; q < 16u; q++) { a += u[base + (sg * 16u + q) * F4 + c4]; }
+    part[t] = a;
+  }
+  workgroupBarrier();
+  if (t < F4) {
+    let a = (part[t] + part[t + F4] + part[t + 2u * F4] + part[t + 3u * F4]) * (1.0 / 64.0);
+    s[4u * t] = a.x; s[4u * t + 1u] = a.y; s[4u * t + 2u] = a.z; s[4u * t + 3u] = a.w;
   }
   workgroupBarrier();
   if (t < p.H) {
@@ -213,12 +221,23 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u
   if (t < p.F) {
     var a = b2[t];
     for (var i = 0u; i < p.H; i++) { a += w2[t * p.H + i] * h[i]; }
-    let sc = 1.0 / (1.0 + exp(-a));
-    for (var q = 0u; q < 64u; q++) {
-      let j = base + q * p.F + t;
-      x[j] = max(u[j] * sc + x[j], 0.0);
-    }
+    gate[wg.x * p.F + t] = 1.0 / (1.0 + exp(-a));
   }
+}`;
+
+  var SE_APPLY = `
+struct P { n4: u32, F4: u32, pad0: u32, pad1: u32 }
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read> u: array<vec4f>;
+@group(0) @binding(2) var<storage, read> gate: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> x: array<vec4f>;
+// The residual: x = relu(u * gate + x), one thread per 4 channels of a square.
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3u) {
+  let i = g.x;
+  if (i >= p.n4) { return; }
+  let pos = i / (64u * p.F4); let c4 = i % p.F4;
+  x[i] = max(u[i] * gate[pos * p.F4 + c4] + x[i], vec4f(0.0));
 }`;
 
   var VFC = `
@@ -228,22 +247,51 @@ struct P { n: u32, vhid: u32, vch: u32, vnp: u32 }
 @group(0) @binding(2) var<storage, read> w: array<f32>;
 @group(0) @binding(3) var<storage, read> b: array<f32>;
 @group(0) @binding(4) var<storage, read_write> o: array<f32>;
+var<workgroup> red: array<f32, 256>;
 // The value head's hidden layer, relu(W flat + b), flat = channel-major [vch][64] as torch.
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x;
-  if (i >= p.n * p.vhid) { return; }
-  let pos = i / p.vhid; let j = i % p.vhid;
-  var a = b[j];
-  let wr = j * p.vch * 64u;
-  for (var q = 0u; q < 64u; q++) {
-    let vr = (pos * 64u + q) * p.vnp;
-    for (var c = 0u; c < p.vch; c++) { a += w[wr + c * 64u + q] * v[vr + c]; }
+// A workgroup takes 32 outputs of one position; each sum is split over 8 threads (vch / 8
+// channels each) and added up in shared memory.
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u) {
+  let jl = l.x % 32u; let sp = l.x / 32u;
+  let j = wg.x * 32u + jl; let pos = wg.y;
+  let cpb = p.vch / 8u;
+  var a = 0.0;
+  if (j < p.vhid) {
+    let wr = j * p.vch * 64u;
+    for (var c = sp * cpb; c < (sp + 1u) * cpb; c++) {
+      for (var q = 0u; q < 64u; q++) { a += w[wr + c * 64u + q] * v[(pos * 64u + q) * p.vnp + c]; }
+    }
   }
-  o[i] = max(a, 0.0);
+  red[l.x] = a;
+  workgroupBarrier();
+  if (sp == 0u && j < p.vhid) {
+    var t = b[j];
+    for (var k = 0u; k < 8u; k++) { t += red[k * 32u + jl]; }
+    o[pos * p.vhid + j] = max(t, 0.0);
+  }
 }`;
 
   var G = null; // the GPU state once ready
+
+  // float32 -> float16 bits, round to nearest even (weights are small and finite).
+  var f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+  function toHalf(x) {
+    f32[0] = x;
+    var b = u32[0], sign = (b >>> 16) & 0x8000, e = ((b >>> 23) & 0xff) - 127 + 15, m = b & 0x7fffff;
+    if (e >= 31) return sign | 0x7c00;
+    if (e <= 0) {
+      if (e < -10) return sign;
+      m |= 0x800000;
+      var sh = 14 - e, hm = m >>> sh, rest = m & ((1 << sh) - 1), half = 1 << (sh - 1);
+      if (rest > half || (rest === half && (hm & 1))) hm++;
+      return sign | hm;
+    }
+    var hm2 = m >>> 13, r = m & 0x1fff;
+    var out = sign | (e << 10) | hm2;
+    if (r > 0x1000 || (r === 0x1000 && (hm2 & 1))) out++;
+    return out;
+  }
 
   function heap() { return wasmMemory.buffer; }
 
@@ -260,7 +308,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
       var h = new Int32Array(heap(), table, 12).slice();
       var cin = h[0], F = h[1], nb = h[2], H = h[3], pp = h[4], vch = h[5], vhid = h[6], cap = h[7];
       var kin = h[8], npIn = h[9], npPol = h[10], npVal = h[11];
-      if (F % 4 || F > 256 || H > 256 || npIn !== F) return fail("unsupported network shape");
+      if (F % 4 || F > 256 || H > 256 || npIn !== F || vch % 8) return fail("unsupported network shape");
       var wordsNeeded = 36 * cap * 4 * F; // Winograd tiles: the largest buffer
       var lim = adapter.limits;
       if (wordsNeeded * 4 > lim.maxStorageBufferBindingSize || 36 * F * F * 4 > lim.maxStorageBufferBindingSize)
@@ -288,17 +336,27 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
         device.queue.writeBuffer(buf, 0, src);
         return buf;
       }
+      // Winograd weights as float16 pairs packed in u32 (unpack2x16float: no optional feature),
+      // which halves the weight traffic that dominates small batches.
+      function upload16(nfloats) {
+        var src = new Float32Array(heap(), ptrs[pi++], nfloats);
+        var h = new Uint16Array(nfloats + (nfloats & 1));
+        for (var j = 0; j < nfloats; j++) h[j] = toHalf(src[j]);
+        var buf = device.createBuffer({ size: Math.max(16, h.length * 2), usage: S | CD });
+        device.queue.writeBuffer(buf, 0, h);
+        return buf;
+      }
       function work(nfloats, extra) {
         return device.createBuffer({ size: Math.max(16, nfloats * 4), usage: S | (extra || 0) });
       }
       var W = { convIn: [upload(kin * npIn), upload(npIn)], blocks: [] };
       for (var i = 0; i < nb; i++) {
         W.blocks.push({
-          c1: [upload(36 * F * F), upload(F)], c2: [upload(36 * F * F), upload(F)],
+          c1: [upload16(36 * F * F), upload(F)], c2: [upload16(36 * F * F), upload(F)],
           w1: upload(H * F), b1: upload(H), w2: upload(F * H), b2: upload(F),
         });
       }
-      W.pconv = [upload(36 * F * F), upload(F)];
+      W.pconv = [upload16(36 * F * F), upload(F)];
       W.pout = [upload(F * npPol), upload(npPol)];
       W.vconv = [upload(F * npVal), upload(npVal)];
       W.vfcw = upload(vhid * vch * 64);
@@ -307,7 +365,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
       var B = {
         planes: work(cap * cin * 64, CD), x: work(rows * F), t: work(rows * F), u: work(rows * F),
         v: work(wordsNeeded), m: work(wordsNeeded), pol: work(rows * npPol, CS), val: work(rows * npVal),
-        hid: work(cap * vhid, CS),
+        hid: work(cap * vhid, CS), gate: work(cap * F),
       };
       var readBytes = (rows * npPol + cap * vhid) * 4;
       var reads = [0, 1, 2, 3].map(function () { // one per slot (3: warm-up)
@@ -318,7 +376,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
           layout: "auto", compute: { module: device.createShaderModule({ code: code }), entryPoint: "main" },
         });
       }
-      var P = { gemm: pipe(WG), convIn: pipe(CONV_IN), wIn: pipe(WINO_IN), wOut: pipe(WINO_OUT), se: pipe(SE), vfc: pipe(VFC) };
+      var P = { gemm: pipe(gemmCode(false, false)), gemm16: pipe(gemmCode(true, true)), convIn: pipe(CONV_IN), wIn: pipe(WINO_IN), wOut: pipe(WINO_OUT), se: pipe(SE), seApply: pipe(SE_APPLY), vfc: pipe(VFC) };
       G = {
         device: device, W: W, B: B, P: P, reads: reads, plans: {}, lost: false,
         cin: cin, F: F, nb: nb, H: H, vch: vch, vhid: vhid, cap: cap, npIn: npIn, npPol: npPol, npVal: npVal,
@@ -355,30 +413,31 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     var F = G.F, F4 = F / 4, B = G.B, W = G.W, P = G.P, rows = n * 64, tiles = n * 4;
     var steps = [];
     function add(pipe, bufs, x, y, z) { steps.push([pipe, group(pipe, bufs), x, y || 1, z || 1]); }
-    function gemm(A, Bw, bias, C, M, K, N, z, relu) {
+    function gemm(A, Bw, bias, C, M, K, N, z, relu, pipe) {
       var N4 = N / 4, K4 = K / 4;
-      add(P.gemm, [uniform([M, K4, N4, relu, bias ? 1 : 0, M * K4, K * N4, M * N4]), A, Bw, bias || Bw, C],
+      add(pipe || P.gemm, [uniform([M, K4, N4, relu, bias ? 1 : 0, M * K4, K * N4, M * N4]), A, Bw, bias || Bw, C],
         Math.ceil(N4 / 16), Math.ceil(M / 64), z);
     }
-    var lin = Math.ceil(tiles * F4 / 64);
+    var linIn = Math.ceil(6 * tiles * F4 / 64);
     var uIn = uniform([tiles, F4]);
     function wino(src, w, dst, relu) {
-      add(P.wIn, [uIn, src, B.v], lin);
-      gemm(B.v, w[0], null, B.m, tiles, F, F, 36, 0);
-      add(P.wOut, [uniform([tiles, F4, relu]), B.m, w[1], dst], lin);
+      add(P.wIn, [uIn, src, B.v], linIn);
+      gemm(B.v, w[0], null, B.m, tiles, F, F, 36, 0, P.gemm16);
+      add(P.wOut, [uniform([tiles, F4, relu]), B.m, w[1], dst], Math.ceil(tiles * F4 / 64));
     }
     add(P.convIn, [uniform([rows, G.cin, G.npIn / 4]), B.planes, W.convIn[0], W.convIn[1], B.x], Math.ceil(rows * G.npIn / 4 / 64));
-    var uSe = uniform([F, G.H]);
+    var uSe = uniform([F, G.H]), uSeA = uniform([rows * F4, F4]);
     for (var i = 0; i < G.nb; i++) {
       var b = W.blocks[i];
       wino(B.x, b.c1, B.t, 1);
       wino(B.t, b.c2, B.u, 0);
-      add(P.se, [uSe, B.u, B.x, b.w1, b.b1, b.w2, b.b2], n);
+      add(P.se, [uSe, B.u, B.gate, b.w1, b.b1, b.w2, b.b2], n);
+      add(P.seApply, [uSeA, B.u, B.gate, B.x], Math.ceil(rows * F4 / 64));
     }
     wino(B.x, W.pconv, B.t, 1);
     gemm(B.t, W.pout[0], W.pout[1], B.pol, rows, F, G.npPol, 1, 0);
     gemm(B.x, W.vconv[0], W.vconv[1], B.val, rows, F, G.npVal, 1, 1);
-    add(P.vfc, [uniform([n, G.vhid, G.vch, G.npVal]), B.val, W.vfcw, W.vfcb, B.hid], Math.ceil(n * G.vhid / 64));
+    add(P.vfc, [uniform([n, G.vhid, G.vch, G.npVal]), B.val, W.vfcw, W.vfcb, B.hid], Math.ceil(G.vhid / 32), n);
     return (G.plans[n] = steps);
   }
 
