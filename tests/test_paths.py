@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-import humannet
-from humannet.paths import Paths, find_root, get_paths
+import manticore
+from manticore.paths import Paths, find_root, get_paths
 
 
 def test_root_is_this_repository() -> None:
@@ -20,7 +20,7 @@ def test_root_is_this_repository() -> None:
 
 
 def test_root_can_be_overridden(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HUMANNET_ROOT", str(tmp_path))
+    monkeypatch.setenv("MANTICORE_ROOT", str(tmp_path))
     assert find_root() == tmp_path.resolve()
     assert get_paths().data == tmp_path.resolve() / "data"
 
@@ -104,7 +104,7 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
 
 
 def test_no_project_paths_are_hardcoded_outside_paths_module() -> None:
-    package = Path(humannet.__file__).resolve().parent
+    package = Path(manticore.__file__).resolve().parent
     offenders = []
     for path in sorted(package.rglob("*.py")):
         if path.name == "paths.py" and path.parent == package:

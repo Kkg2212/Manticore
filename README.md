@@ -10,9 +10,6 @@ Run the native engine in a chess GUI or build the [WebAssembly version](wasm/REA
 for Node.js and browsers. The browser build supports WebGPU acceleration and
 falls back to the CPU if the GPU becomes unavailable.
 
-The Python package, command-line tool and UCI
-launcher retain the original `humannet` name. Chess GUIs display the engine as HumanNet.
-
 ## Installation
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and run the following commands.
@@ -22,7 +19,7 @@ git clone https://github.com/Kkg2212/Manticore.git
 cd Manticore
 uv python install 3.12
 uv sync --locked
-uv run humannet --help
+uv run manticore --help
 ```
 
 > [!IMPORTANT]
@@ -33,7 +30,7 @@ uv run humannet --help
 ## Play
 
 In a UCI chess GUI such as Cute Chess or En Croissant, add
-[`bin/humannet-uci`](bin/humannet-uci) as a local engine. The launcher loads
+[`bin/manticore-uci`](bin/manticore-uci) as a local engine. The launcher loads
 `models/best/model.pt` by default. To use a different checkpoint, set the
 `ModelPath` option to its absolute path or pass `--model /path/to/model.pt` at launch.
 
@@ -72,12 +69,12 @@ fetch full account histories. For optional Lichess authentication, copy
 ### Train and evaluate a first model
 
 ```sh
-uv run humannet ingest
-uv run humannet stats
-uv run humannet prep
-uv run humannet train pretrain --run-id baseline
-uv run humannet eval move-match --model models/checkpoints/baseline/best.pt
-uv run humannet eval calibration --model models/checkpoints/baseline/best.pt
+uv run manticore ingest
+uv run manticore stats
+uv run manticore prep
+uv run manticore train pretrain --run-id baseline
+uv run manticore eval move-match --model models/checkpoints/baseline/best.pt
+uv run manticore eval calibration --model models/checkpoints/baseline/best.pt
 ```
 
 Move matching measures how often the network predicts the recorded move.
@@ -85,12 +82,12 @@ Calibration checks whether predicted outcomes agree with observed results.
 After reviewing both reports, set the first model as the default for play.
 
 ```sh
-uv run humannet promote --model models/checkpoints/baseline/best.pt
+uv run manticore promote --model models/checkpoints/baseline/best.pt
 ```
 
 ### Update an existing model
 
-Run `uv run humannet cycle` to collect new games and prepare training data.
+Run `uv run manticore cycle` to collect new games and prepare training data.
 When enough new positions are available, the cycle fine-tunes a challenger and
 tests it against the current model. Only a passing challenger becomes the new
 default. Previous versions remain in `models/versions/`.
@@ -98,7 +95,7 @@ default. Previous versions remain in `models/versions/`.
 To evaluate a separately trained challenger and promote it if it passes, run
 
 ```sh
-uv run humannet gate --candidate /path/to/challenger.pt --promote
+uv run manticore gate --candidate /path/to/challenger.pt --promote
 ```
 
 ## Benchmarks
@@ -117,7 +114,7 @@ appears among the network's three highest-ranked choices.
 These figures describe one checkpoint's agreement with human moves. Playing
 strength is measured separately. To benchmark the active model against the
 [bundled Stockfish.js opponent](bench/README.md), install Node.js and run
-`uv run humannet eval ladder`. Compare results under the same time control,
+`uv run manticore eval ladder`. Compare results under the same time control,
 hardware and search settings.
 
 ## Development
@@ -127,8 +124,8 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-The [Python source](src/humannet) contains the training pipeline, evaluation
-tools and [UCI implementation](src/humannet/engine/uci.py). See the
+The [Python source](src/manticore) contains the training pipeline, evaluation
+tools and [UCI implementation](src/manticore/engine/uci.py). See the
 [test suite](tests) for examples and [ops](ops) for scheduled training scripts.
 
 Manticore uses [PyTorch](https://pytorch.org/) for training and

@@ -1,4 +1,4 @@
-// HumanNet's network on the GPU with WebGPU (appended to humannet.js; browsers only).
+// Manticore's network on the GPU with WebGPU (appended to manticore.js; browsers only).
 //
 // The search threads call nn_eval (nn.c); while the GPU is ready that hands the batch to this
 // code on the main runtime thread (the page's Worker), which runs the whole network on the GPU

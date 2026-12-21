@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from humannet.paths import Paths
-from humannet.registry import (
+from manticore.paths import Paths
+from manticore.registry import (
     Registry,
     install_best,
     load_registry,

@@ -2,7 +2,7 @@
 #
 # `index` is the numeric id written into shards and fed to the network. Never renumber an
 # existing player; 0 is reserved for generic humans. Ingest only uses `verified: true`
-# accounts. Re-check online ones with `humannet verify-players` (last run 2026-11-23);
+# accounts. Re-check online ones with `manticore verify-players` (last run 2026-11-23);
 # `otb` entries are player names as written in over-the-board PGNs (surname + initial match);
 # `fide` entries are FIDE ids, which decide on their own whenever a game carries them.
 players:

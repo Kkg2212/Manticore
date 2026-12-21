@@ -11,12 +11,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import humannet
+import manticore
 
-PACKAGE_DIR = Path(humannet.__file__).resolve().parent
+PACKAGE_DIR = Path(manticore.__file__).resolve().parent
 TRAINING_PACKAGES = ("ingest", "prep", "model", "train")
-FORBIDDEN_MODULES = ("humannet.eval", "humannet.engine", "chess.engine")
-ENGINE_FORBIDDEN = ("humannet.eval", "chess.engine")
+FORBIDDEN_MODULES = ("manticore.eval", "manticore.engine", "chess.engine")
+ENGINE_FORBIDDEN = ("manticore.eval", "chess.engine")
 # value-label exception: file (relative to the package) -> modules it may import anyway
 VALUE_LABEL_FILES = {
     "prep/sflabel.py": ("chess.engine",),
@@ -88,9 +88,9 @@ def test_training_code_has_no_engine_imports() -> None:
 def test_value_label_exception_is_narrow() -> None:
     """Only the labeller may start an engine; it never imports our search or the bench."""
     problems = find_violations(PACKAGE_DIR)
-    files = {p.split(":")[0].removeprefix("humannet/") for p in problems}
+    files = {p.split(":")[0].removeprefix("manticore/") for p in problems}
     assert files <= set(VALUE_LABEL_FILES)
-    assert not any("humannet.eval" in p or "humannet.engine" in p for p in problems)
+    assert not any("manticore.eval" in p or "manticore.engine" in p for p in problems)
 
 
 def test_engine_does_not_use_the_benchmark() -> None:
@@ -110,7 +110,7 @@ def test_training_modules_do_not_load_eval_or_engine_transitively() -> None:
         f"for name in {modules!r}:\n"
         "    importlib.import_module(name)\n"
         "print('\\n'.join(sorted(n for n in sys.modules\n"
-        "                 if n.startswith(('humannet.eval', 'humannet.engine')))))\n"
+        "                 if n.startswith(('manticore.eval', 'manticore.engine')))))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
@@ -119,19 +119,19 @@ def test_training_modules_do_not_load_eval_or_engine_transitively() -> None:
 
 
 def test_guard_catches_planted_violations(tmp_path: Path) -> None:
-    pkg = tmp_path / "humannet"
+    pkg = tmp_path / "manticore"
     train = pkg / "train"
     train.mkdir(parents=True)
     (pkg / "__init__.py").write_text("")
     (train / "__init__.py").write_text("from ..eval import gate\n")
     samples = {
-        "absolute.py": "from humannet.eval import bench\n",
+        "absolute.py": "from manticore.eval import bench\n",
         "relative.py": "from ..eval.bench import open_bench_engine\n",
         "pychess.py": "import chess.engine\n",
         "pychess_from.py": "from chess import engine\n",
-        "search.py": "from humannet.engine.mcts import search\n",
+        "search.py": "from manticore.engine.mcts import search\n",
         "mention.py": "OPPONENT = 'Stockfish'\n",
-        "clean.py": "import chess\nimport chess.pgn\nfrom humannet.config import load_config\n"
+        "clean.py": "import chess\nimport chess.pgn\nfrom manticore.config import load_config\n"
         "from .loop import step\n",
     }
     for name, body in samples.items():

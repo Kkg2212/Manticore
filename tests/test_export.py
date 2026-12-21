@@ -10,8 +10,8 @@ import pytest
 import torch
 
 from conftest import save_tiny_model
-from humannet.model.checkpoint import load_model
-from humannet.model.export import (
+from manticore.model.checkpoint import load_model
+from manticore.model.export import (
     check_parity,
     export_model,
     export_onnx,
@@ -20,14 +20,14 @@ from humannet.model.export import (
     random_positions,
     torch_outputs,
 )
-from humannet.model.net import HumanNet, NetShape
+from manticore.model.net import Manticore, NetShape
 from prep_helpers import prepared_project
 
 
-def trained_looking(shape: NetShape, seed: int = 0) -> HumanNet:
+def trained_looking(shape: NetShape, seed: int = 0) -> Manticore:
     """A random network with non-trivial batch-norm statistics, like a trained one."""
     torch.manual_seed(seed)
-    model = HumanNet(shape)
+    model = Manticore(shape)
     for module in model.modules():
         if isinstance(module, torch.nn.BatchNorm2d):
             module.running_mean.uniform_(-0.5, 0.5)

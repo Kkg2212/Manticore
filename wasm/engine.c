@@ -1,11 +1,11 @@
-/* HumanNet as a WebAssembly UCI engine (humannet.js + humannet.wasm, like Stockfish.js).
+/* Manticore as a WebAssembly UCI engine (manticore.js + manticore.wasm, like Stockfish.js).
  *
- * The tree search is src/humannet/engine/hnsearch.c, included unchanged. This file adds
+ * The tree search is src/manticore/engine/search.c, included unchanged. This file adds
  * what Python does around it in the native engine:
  *
- *   - the UCI front end of humannet.engine.uci (options, position, go, stop, ponderhit),
- *   - the clock plan of humannet.engine.timeman,
- *   - the search loop and stopping rules of humannet.engine.native.NativeMCTS.search
+ *   - the UCI front end of manticore.engine.uci (options, position, go, stop, ponderhit),
+ *   - the clock plan of manticore.engine.timeman,
+ *   - the search loop and stopping rules of manticore.engine.native.NativeMCTS.search
  *     (soft and hard deadlines, "decided" and "unsettled", node limits, searchmoves),
  *   - result ordering, PVs, mate scores, centipawns and W/D/L as the Python engine prints them,
  *
@@ -20,7 +20,7 @@
 #define _GNU_SOURCE
 /* WebAssembly has no _Float16: the search keeps its move priors as float here instead. */
 #define _Float16 float
-#include "../src/humannet/engine/hnsearch.c"
+#include "../src/manticore/engine/search.c"
 #undef _Float16
 
 #include <emscripten.h>
@@ -43,8 +43,8 @@ static const uint8_t WEIGHTS[] = {
 #embed "build/weights.bin"
 };
 
-#define ENGINE_NAME "HumanNet 0.1.0"
-#define ENGINE_AUTHOR "the HumanNet project"
+#define ENGINE_NAME "Manticore 0.1.0"
+#define ENGINE_AUTHOR "the Manticore project"
 
 /* config/default.yaml, search: */
 #define CFG_NODES 400

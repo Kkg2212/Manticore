@@ -5,7 +5,7 @@
 under Node. The loader looks for the `.wasm` next to itself under the same base name, so keep
 the two files together and named as they are.
 
-This engine is a benchmark opponent only (the strength ladder in `humannet.eval`). It never
+This engine is a benchmark opponent only (the strength ladder in `manticore.eval`). It never
 labels positions, suggests moves or produces training data, and the training packages are not
 allowed to import it (`tests/test_import_guard.py`).
 
@@ -17,7 +17,7 @@ Checked on 2026-11-23 with Node v26.12:
 - answers `uciok` about 0.4 s after start and exits cleanly on `quit`
 
 Run it by hand with `node bench/stockfish.js` and type UCI commands. From Python use
-`humannet.eval.bench.open_bench_engine()`.
+`manticore.eval.bench.open_bench_engine()`.
 
 | file             | bytes      | sha256                                                             |
 |------------------|------------|--------------------------------------------------------------------|

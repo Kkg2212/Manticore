@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 import pytest
 
 from conftest import FakeWeb, fixture_text
-from humannet.ingest.game import RESULTS
-from humannet.ingest.http import HttpClient
-from humannet.ingest.lichess_api import fetch_leaderboard, game_from_ndjson, stream_games
-from humannet.ingest.pgn_store import format_pgn
+from manticore.ingest.game import RESULTS
+from manticore.ingest.http import HttpClient
+from manticore.ingest.lichess_api import fetch_leaderboard, game_from_ndjson, stream_games
+from manticore.ingest.pgn_store import format_pgn
 
 GAMES = [json.loads(line) for line in fixture_text("lichess_user_games.ndjson").splitlines()]
 ANALYSED = json.loads(fixture_text("lichess_game_with_analysis.ndjson"))

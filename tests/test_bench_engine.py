@@ -15,9 +15,9 @@ import chess
 import chess.engine
 import pytest
 
-from humannet.config import BenchConfig
-from humannet.eval.bench import bench_command, bench_info, open_bench_engine
-from humannet.paths import get_paths
+from manticore.config import BenchConfig
+from manticore.eval.bench import bench_command, bench_info, open_bench_engine
+from manticore.paths import get_paths
 from uci_helpers import UciProcess
 
 FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"

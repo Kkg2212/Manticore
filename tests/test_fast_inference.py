@@ -9,16 +9,16 @@ import pytest
 import torch
 
 from conftest import save_tiny_model
-from humannet.engine.evaluator import (
+from manticore.engine.evaluator import (
     Evaluator,
     GenericNet,
     coreml_available,
     export_generic_onnx,
 )
-from humannet.engine.mcts import MCTS, SearchLimits, legal_moves
-from humannet.model.checkpoint import load_model
-from humannet.prep.dataset import RATING_DIFF_EVEN
-from humannet.prep.encode import board_features, encode_board, features_to_planes
+from manticore.engine.mcts import MCTS, SearchLimits, legal_moves
+from manticore.model.checkpoint import load_model
+from manticore.prep.dataset import RATING_DIFF_EVEN
+from manticore.prep.encode import board_features, encode_board, features_to_planes
 
 needs_coreml = pytest.mark.skipif(
     not coreml_available(), reason="ONNX Runtime has no CoreML provider here"

@@ -12,14 +12,14 @@ import chess
 import chess.engine
 import pytest
 
-from humannet.config import load_config
-from humannet.engine.uci import (
+from manticore.config import load_config
+from manticore.engine.uci import (
     Option,
     UciEngine,
     parse_go,
     parse_position,
 )
-from humannet.paths import get_paths
+from manticore.paths import get_paths
 from uci_helpers import UciProcess
 
 ROOT = get_paths().root
@@ -30,7 +30,7 @@ def engine_argv(model: Path) -> list[str]:
     return [
         sys.executable,
         "-m",
-        "humannet.engine.uci",
+        "manticore.engine.uci",
         "--model",
         str(model),
         "--set",
@@ -77,7 +77,7 @@ def test_handshake_lists_the_options(uci: UciProcess) -> None:
     deadline = time.monotonic() + TIMEOUT
     uci.send("uci")
     lines = uci.wait_for(lambda line: line == "uciok", deadline)
-    assert lines[0].startswith("id name HumanNet")
+    assert lines[0].startswith("id name Manticore")
     names = {line.split()[2] for line in lines if line.startswith("option name")}
     assert names == {"MultiPV", "Threads", "ModelPath", "MoveOverhead", "UCI_ShowWDL", "SyzygyPath"}
     uci.send("isready")
@@ -198,7 +198,7 @@ def test_missing_model_is_reported(tmp_path: Path) -> None:
 def test_launcher_script_starts_the_engine(tiny_model_path) -> None:
     proc = UciProcess(
         [
-            str(ROOT / "bin" / "humannet-uci"),
+            str(ROOT / "bin" / "manticore-uci"),
             "--model",
             str(tiny_model_path),
             "--set",
@@ -219,7 +219,7 @@ def test_launcher_script_starts_the_engine(tiny_model_path) -> None:
 
 def test_python_chess_can_play_and_analyse(tiny_model_path) -> None:
     with chess.engine.SimpleEngine.popen_uci(engine_argv(tiny_model_path), timeout=TIMEOUT) as eng:
-        assert eng.id["name"].startswith("HumanNet")
+        assert eng.id["name"].startswith("Manticore")
         board = chess.Board()
         for _ in range(6):
             result = eng.play(board, chess.engine.Limit(nodes=16))

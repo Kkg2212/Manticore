@@ -1,4 +1,4 @@
-"""`humannet stats` output."""
+"""`manticore stats` output."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from collections import Counter
 
 import pytest
 
-from humannet.cli import main
-from humannet.ingest.state import GameRow, StateDB
-from humannet.paths import Paths
-from humannet.stats import format_table, report
+from manticore.cli import main
+from manticore.ingest.state import GameRow, StateDB
+from manticore.paths import Paths
+from manticore.stats import format_table, report
 
 
 def test_format_table_aligns_columns() -> None:
@@ -39,7 +39,7 @@ def test_report_on_a_small_database(project: Paths) -> None:
 
 
 def test_stats_command(project: Paths, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    monkeypatch.setenv("HUMANNET_ROOT", str(project.root))
+    monkeypatch.setenv("MANTICORE_ROOT", str(project.root))
     assert main(["stats"]) == 0
     assert "no ingest state yet" in capsys.readouterr().out
 

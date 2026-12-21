@@ -9,8 +9,8 @@ import chess
 import numpy as np
 import pytest
 
-from humannet.config import BookConfig
-from humannet.engine.book import (
+from manticore.config import BookConfig
+from manticore.engine.book import (
     START_KEY,
     Book,
     board_key,
@@ -18,9 +18,9 @@ from humannet.engine.book import (
     expected_score,
     record_keys,
 )
-from humannet.prep.encode import encode_record
-from humannet.prep.moves import move_to_index
-from humannet.prep.shards import load_manifest, load_shard, manifest_entries
+from manticore.prep.encode import encode_record
+from manticore.prep.moves import move_to_index
+from manticore.prep.shards import load_manifest, load_shard, manifest_entries
 from prep_helpers import prepared_project
 
 

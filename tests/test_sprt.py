@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from humannet.eval.sprt import (
+from manticore.eval.sprt import (
     PENTANOMIAL_SCORES,
     SPRT,
     TRINOMIAL_SCORES,
@@ -118,7 +118,7 @@ def test_elo_estimate() -> None:
 
 
 def test_no_decision_before_the_minimum_number_of_games() -> None:
-    from humannet.eval.sprt import SPRT, llr_pentanomial
+    from manticore.eval.sprt import SPRT, llr_pentanomial
 
     # two identical drawn pairs: the variance estimate is near zero, the LLR far below H0
     tiny = llr_pentanomial([0, 0, 2, 0, 0], 0, 30)

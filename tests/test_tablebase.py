@@ -8,10 +8,10 @@ import chess
 import pytest
 
 from conftest import FIXTURES
-from humannet.engine.evaluator import Evaluator
-from humannet.engine.mcts import MCTS, SearchLimits, repeated_within, terminal_value
-from humannet.engine.tablebase import DRAW, LOSS, WIN, Tablebase
-from humannet.model.checkpoint import load_model
+from manticore.engine.evaluator import Evaluator
+from manticore.engine.mcts import MCTS, SearchLimits, repeated_within, terminal_value
+from manticore.engine.tablebase import DRAW, LOSS, WIN, Tablebase
+from manticore.model.checkpoint import load_model
 from test_mcts import check_tree
 from test_uci import TIMEOUT, UciProcess, bestmove, engine_argv
 

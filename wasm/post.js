@@ -1,8 +1,8 @@
-// HumanNet's input and output, the way Stockfish.js does it (appended to humannet.js).
+// Manticore's input and output, the way Stockfish.js does it (appended to manticore.js).
 //
-//   node humannet.js                    UCI on stdin / stdout
-//   new Worker("humannet.js")           postMessage("uci"); worker.onmessage = e => e.data
-//   require("./humannet.js")            .postMessage(cmd), .addMessageListener(fn)
+//   node manticore.js                    UCI on stdin / stdout
+//   new Worker("manticore.js")           postMessage("uci"); worker.onmessage = e => e.data
+//   require("./manticore.js")            .postMessage(cmd), .addMessageListener(fn)
 //
 // The pthread workers the engine starts load this same file; they skip all of this.
 (function () {

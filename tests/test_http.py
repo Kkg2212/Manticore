@@ -10,8 +10,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from humannet.ingest.http import HttpCache, HttpClient, HttpError, RateLimiter
-from humannet.ingest.state import StateDB
+from manticore.ingest.http import HttpCache, HttpClient, HttpError, RateLimiter
+from manticore.ingest.state import StateDB
 
 
 class FakeClock:
@@ -34,7 +34,7 @@ def make_client(
 ) -> HttpClient:
     limiter = RateLimiter(clock=clock, sleep=clock.sleep)
     return HttpClient(
-        "humannet-test/0.1",
+        "manticore-test/0.1",
         limiter=limiter,
         transport=httpx.MockTransport(handler),
         sleep=clock.sleep,
@@ -178,7 +178,7 @@ def test_user_agent_and_token_headers() -> None:
     clock = FakeClock()
     make_client(handler, clock).get("https://x.org/a")
     make_client(handler, clock, token="lip_secret").get("https://x.org/a")
-    assert seen[0]["user-agent"] == "humannet-test/0.1"
+    assert seen[0]["user-agent"] == "manticore-test/0.1"
     assert "authorization" not in seen[0]
     assert seen[1]["authorization"] == "Bearer lip_secret"
 

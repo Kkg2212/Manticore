@@ -7,7 +7,7 @@ import chess.pgn
 import numpy as np
 import pytest
 
-from humannet.prep.encode import (
+from manticore.prep.encode import (
     MAX_HISTORY,
     NO_EP,
     RECORD_DTYPE,
@@ -23,7 +23,7 @@ from humannet.prep.encode import (
     repetition_count,
     result_for_mover,
 )
-from humannet.prep.moves import mirror_move, move_to_index
+from manticore.prep.moves import mirror_move, move_to_index
 
 # Knights out and back twice, then once more: the start position occurs three times.
 SHUFFLE = [chess.Move.from_uci(u) for u in ["g1f3", "g8f6", "f3g1", "f6g8"] * 2 + ["g1f3"]]

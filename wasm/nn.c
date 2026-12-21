@@ -1,6 +1,6 @@
-/* HumanNet's play network (GenericNet) on the CPU, for the WebAssembly engine.
+/* Manticore's play network (GenericNet) on the CPU, for the WebAssembly engine.
  *
- * Same computation as humannet.engine.evaluator.GenericNet: a 3x3 input convolution, residual
+ * Same computation as manticore.engine.evaluator.GenericNet: a 3x3 input convolution, residual
  * blocks with squeeze-excitation, a policy head (3x3 conv + 1x1 conv to 73 planes) and a W/D/L
  * value head (1x1 conv to 32, fc to 128, fc to 3, softmax). Batch norm and the generic player
  * are already folded into the biases by wasm/export_weights.py; weights are stored as float16

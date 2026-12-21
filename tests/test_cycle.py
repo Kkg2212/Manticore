@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import torch
 
 from conftest import save_tiny_model
-from humannet.config import load_config
-from humannet.cycle import (
+from manticore.config import load_config
+from manticore.cycle import (
     CycleResult,
     baseline_window,
     config_for_model,
@@ -20,12 +20,12 @@ from humannet.cycle import (
     promote_model,
     run_cycle,
 )
-from humannet.eval.gate import Check, GateReport
-from humannet.model.checkpoint import load_model
-from humannet.paths import Paths
-from humannet.prep.shards import load_manifest, manifest_entries
-from humannet.registry import load_registry, seen_shards
-from humannet.train.replay import train_shards
+from manticore.eval.gate import Check, GateReport
+from manticore.model.checkpoint import load_model
+from manticore.paths import Paths
+from manticore.prep.shards import load_manifest, manifest_entries
+from manticore.registry import load_registry, seen_shards
+from manticore.train.replay import train_shards
 from prep_helpers import GAMES, Corpus, prepared_project
 
 CPU = ["--set", "device=cpu"]
@@ -99,7 +99,7 @@ def test_without_a_promoted_model_the_cycle_says_how_to_start(tmp_path: Path) ->
     cfg = load_config(paths=paths, overrides=CYCLE_TEST)
     result = run_cycle(cfg, paths, skip_ingest=True, **QUIET)
     assert result.status == "no_model" and not result.ok
-    assert "humannet promote" in result.summary
+    assert "manticore promote" in result.summary
 
 
 def test_a_second_cycle_is_skipped_while_one_runs(tmp_path: Path) -> None:
@@ -162,7 +162,7 @@ def test_a_passing_gate_promotes_the_candidate(tmp_path: Path, monkeypatch) -> N
         (run_dir / "gate.json").write_text("{}")
         return report
 
-    monkeypatch.setattr("humannet.eval.gate.run_gate", fake_gate)
+    monkeypatch.setattr("manticore.eval.gate.run_gate", fake_gate)
     for i in range(6):  # old cycle runs, to be pruned
         (paths.checkpoints / f"cycle-2025010{i}-030000").mkdir(parents=True)
     result = run_cycle(cfg, paths, skip_ingest=True, run_id="cycle-zz-pass", **QUIET)
@@ -192,7 +192,7 @@ def test_ingest_runs_the_configured_sources_in_order(project: Paths, monkeypatch
         calls.append(source)
         return [SimpleNamespace(source=source, added=2, duplicates=1, errors=[], describe=str)]
 
-    monkeypatch.setattr("humannet.ingest.runner.run_ingest", fake_ingest)
+    monkeypatch.setattr("manticore.ingest.runner.run_ingest", fake_ingest)
     cfg = load_config(
         paths=project, overrides=["cycle.sources=[lichess_top, chesscom, lichess_dump]"]
     )
@@ -233,7 +233,7 @@ def test_summary_paragraph() -> None:
 def test_cycle_preserves_optional_checkpoint_heads() -> None:
     from dataclasses import asdict
 
-    from humannet.model.net import NetShape
+    from manticore.model.net import NetShape
 
     cfg = load_config()
     shape = NetShape(value_rating_diff=True, moves_left_head=True, reply_head=True)

@@ -9,14 +9,14 @@ import pytest
 import torch
 
 from conftest import save_tiny_model
-from humannet.config import load_config
-from humannet.model.net import HumanNet, NetShape
-from humannet.paths import Paths
-from humannet.prep.dataset import SampleOptions, ShardDataset, group_shards
-from humannet.prep.shards import load_manifest, manifest_entries
-from humannet.train.metrics import policy_nll, read_metrics, value_target
-from humannet.train.replay import plan_replay, train_shards
-from humannet.train.train import Trainer, find_checkpoint, load_model, lr_factor, train
+from manticore.config import load_config
+from manticore.model.net import Manticore, NetShape
+from manticore.paths import Paths
+from manticore.prep.dataset import SampleOptions, ShardDataset, group_shards
+from manticore.prep.shards import load_manifest, manifest_entries
+from manticore.train.metrics import policy_nll, read_metrics, value_target
+from manticore.train.replay import plan_replay, train_shards
+from manticore.train.train import Trainer, find_checkpoint, load_model, lr_factor, train
 from prep_helpers import prepared_project
 
 TINY = [
@@ -75,7 +75,7 @@ def test_lr_schedule_warms_up_then_decays_to_zero() -> None:
 def test_training_steps_lower_the_loss_on_a_fixed_batch(prepped: Paths) -> None:
     cfg = load_config(paths=prepped, overrides=TINY + ["train.warmup_steps=0"])
     torch.manual_seed(0)
-    model = HumanNet(NetShape.from_config(cfg.model, 0))
+    model = Manticore(NetShape.from_config(cfg.model, 0))
     trainer = Trainer(model, cfg, torch.device("cpu"), lr=3e-3, total_steps=1000)
     batch = fixed_batch(prepped)
     first = trainer.step(batch)["loss"].item()
@@ -87,7 +87,7 @@ def test_training_steps_lower_the_loss_on_a_fixed_batch(prepped: Paths) -> None:
 def test_out_of_memory_halves_the_micro_batch(prepped: Paths, monkeypatch) -> None:
     cfg = load_config(paths=prepped, overrides=TINY)
     trainer = Trainer(
-        HumanNet(NetShape.from_config(cfg.model, 0)), cfg, torch.device("cpu"), 1e-3, 10
+        Manticore(NetShape.from_config(cfg.model, 0)), cfg, torch.device("cpu"), 1e-3, 10
     )
     real_step = trainer._step
 
@@ -122,7 +122,7 @@ def test_resume_reproduces_the_next_losses(prepped: Paths) -> None:
         assert again[step] == pytest.approx(full[step], rel=1e-6, abs=1e-7)
 
     model, payload = load_model(first.checkpoint_dir / "best.pt")
-    assert payload["kind"] == "model" and isinstance(model, HumanNet)
+    assert payload["kind"] == "model" and isinstance(model, Manticore)
 
 
 def test_smoke_run_trains_end_to_end(project: Paths) -> None:

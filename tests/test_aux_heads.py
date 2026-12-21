@@ -13,12 +13,12 @@ import pytest
 import torch
 
 from conftest import save_tiny_model
-from humannet.config import ConfigError, load_config
-from humannet.engine.evaluator import Evaluator, fold_batch_norm
-from humannet.model.checkpoint import load_model
-from humannet.model.net import HumanNet, NetShape
-from humannet.paths import Paths
-from humannet.prep.dataset import (
+from manticore.config import ConfigError, load_config
+from manticore.engine.evaluator import Evaluator, fold_batch_norm
+from manticore.model.checkpoint import load_model
+from manticore.model.net import Manticore, NetShape
+from manticore.paths import Paths
+from manticore.prep.dataset import (
     RATING_DIFF_CLIP,
     RATING_DIFF_EVEN,
     RATING_DIFF_UNKNOWN,
@@ -30,10 +30,10 @@ from humannet.prep.dataset import (
     group_shards,
     make_batch,
 )
-from humannet.prep.encode import encode_board, encode_game
-from humannet.prep.shards import load_manifest, manifest_entries
-from humannet.train.metrics import compute_losses
-from humannet.train.train import Trainer
+from manticore.prep.encode import encode_board, encode_game
+from manticore.prep.shards import load_manifest, manifest_entries
+from manticore.train.metrics import compute_losses
+from manticore.train.train import Trainer
 from prep_helpers import prepared_project
 from test_train import TINY
 
@@ -109,7 +109,7 @@ def test_make_batch_without_context_has_neutral_targets() -> None:
 
 def test_heads_shapes_and_rating_diff_changes_only_the_value() -> None:
     torch.manual_seed(0)
-    model = HumanNet(NetShape(blocks=1, filters=16, **FULL)).eval()
+    model = Manticore(NetShape(blocks=1, filters=16, **FULL)).eval()
     torch.nn.init.normal_(model.diff_embed.weight)
     x = torch.from_numpy(np.stack([encode_board(chess.Board())] * 2))
     out = model.forward_all(x)
@@ -123,7 +123,7 @@ def test_heads_shapes_and_rating_diff_changes_only_the_value() -> None:
     p2, v2 = model(x, rating_diff=ahead)
     assert torch.equal(p2, p) and not torch.allclose(v2, v)
     # a fresh network's rating embedding starts at zero: no effect until trained
-    fresh = HumanNet(NetShape(blocks=1, filters=16, **FULL)).eval()
+    fresh = Manticore(NetShape(blocks=1, filters=16, **FULL)).eval()
     assert torch.equal(fresh(x, rating_diff=ahead)[1], fresh(x)[1])
 
 
@@ -207,7 +207,7 @@ def test_trainer_learns_with_every_head(prepped: Paths) -> None:
     ]
     cfg = load_config(paths=prepped, overrides=overrides)
     torch.manual_seed(0)
-    model = HumanNet(NetShape.from_config(cfg.model, 0))
+    model = Manticore(NetShape.from_config(cfg.model, 0))
     trainer = Trainer(model, cfg, torch.device("cpu"), lr=3e-3, total_steps=1000)
     sources = group_shards(prepped.shards, manifest_entries(load_manifest(prepped)), "train")
     batch = next(

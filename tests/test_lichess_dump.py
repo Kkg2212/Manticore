@@ -11,23 +11,23 @@ import pytest
 import zstandard
 
 from conftest import FakeWeb, fixture_text, make_dump, split_games
-from humannet.config import load_players
-from humannet.ingest.filters import FilterSettings
-from humannet.ingest.http import HttpClient
-from humannet.ingest.lichess_dump import (
+from manticore.config import load_players
+from manticore.ingest.filters import FilterSettings
+from manticore.ingest.http import HttpClient
+from manticore.ingest.lichess_dump import (
     GameSplitter,
     game_from_lichess_pgn,
     iter_frames,
     latest_complete_month,
     quick_elos,
 )
-from humannet.ingest.lichess_dump import (
+from manticore.ingest.lichess_dump import (
     ingest_month as _ingest_month,
 )
-from humannet.ingest.pgn_store import PgnStore
-from humannet.ingest.session import IngestSession, PlayerIndex
-from humannet.ingest.state import StateDB
-from humannet.paths import Paths
+from manticore.ingest.pgn_store import PgnStore
+from manticore.ingest.session import IngestSession, PlayerIndex
+from manticore.ingest.state import StateDB
+from manticore.paths import Paths
 
 SAMPLE = fixture_text("lichess_dump_sample.pgn")
 SAMPLE_GAMES = split_games(SAMPLE)
@@ -119,7 +119,7 @@ def ingest_month(session: IngestSession, client: HttpClient, **kwargs: object):
 
 def stored_hashes(paths: Paths) -> list[str]:
     files = sorted(paths.raw.rglob("*.pgn"))
-    return [h for f in files for h in re.findall(r'\[HumanNetHash "(\w+)"\]', f.read_text())]
+    return [h for f in files for h in re.findall(r'\[ManticoreHash "(\w+)"\]', f.read_text())]
 
 
 def test_month_is_filtered_and_stored_clean(project: Paths, fake_web: FakeWeb) -> None:

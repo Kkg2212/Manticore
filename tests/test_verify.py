@@ -7,9 +7,9 @@ import json
 import pytest
 
 from conftest import FakeWeb, fixture_text
-from humannet.config import Account, Player
-from humannet.ingest.http import HttpClient
-from humannet.ingest.verify import check_chesscom, check_lichess, judge, name_matches
+from manticore.config import Account, Player
+from manticore.ingest.http import HttpClient
+from manticore.ingest.verify import check_chesscom, check_lichess, judge, name_matches
 
 
 @pytest.mark.parametrize(

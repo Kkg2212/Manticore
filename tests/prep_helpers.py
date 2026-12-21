@@ -7,12 +7,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from conftest import PLAYERS_YAML, TESTS, fixture_text, split_games
-from humannet.config import load_config, load_players
-from humannet.ingest.local_pgn import game_from_local_pgn
-from humannet.ingest.pgn_store import PgnStore, format_pgn
-from humannet.ingest.state import GameRow, StateDB, utc_now
-from humannet.paths import Paths
-from humannet.prep.shards import PrepSummary, run_prep
+from manticore.config import load_config, load_players
+from manticore.ingest.local_pgn import game_from_local_pgn
+from manticore.ingest.pgn_store import PgnStore, format_pgn
+from manticore.ingest.state import GameRow, StateDB, utc_now
+from manticore.paths import Paths
+from manticore.prep.shards import PrepSummary, run_prep
 
 GAMES = split_games(fixture_text("lichess_games.pgn"))
 

@@ -8,12 +8,12 @@ import re
 from datetime import date
 
 from conftest import FakeWeb, fixture_text, make_dump
-from humannet.config import Config, load_config
-from humannet.ingest.lichess_api import game_from_ndjson
-from humannet.ingest.pgn_store import format_pgn
-from humannet.ingest.runner import run_ingest
-from humannet.ingest.state import StateDB
-from humannet.paths import Paths
+from manticore.config import Config, load_config
+from manticore.ingest.lichess_api import game_from_ndjson
+from manticore.ingest.pgn_store import format_pgn
+from manticore.ingest.runner import run_ingest
+from manticore.ingest.state import StateDB
+from manticore.paths import Paths
 
 TODAY = date(2026, 11, 23)
 NDJSON = [json.loads(line) for line in fixture_text("lichess_user_games.ndjson").splitlines()]
@@ -108,7 +108,7 @@ def test_stored_files_match_the_index(project: Paths, fake_web: FakeWeb) -> None
     for path in project.raw.rglob("*.pgn"):
         text = path.read_text()
         assert "%eval" not in text
-        stored += re.findall(r'\[HumanNetHash "(\w+)"\]', text)
+        stored += re.findall(r'\[ManticoreHash "(\w+)"\]', text)
     with StateDB(project.state_db) as state:
         indexed = {h for (h,) in state.query("SELECT hash FROM games")}
         partitions = {p for (p,) in state.query("SELECT DISTINCT path FROM games")}

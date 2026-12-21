@@ -1,4 +1,4 @@
-"""The ``humannet`` command line."""
+"""The ``manticore`` command line."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 import pytest
 import yaml
 
-from humannet.cli import build_parser, main
+from manticore.cli import build_parser, main
 
 
 def test_ingest_arguments() -> None:
@@ -40,7 +40,7 @@ def test_config_command_reports_bad_overrides(capsys: pytest.CaptureFixture[str]
 
 def test_module_entry_point_runs() -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "humannet.cli", "config", "--set", "device=cpu"],
+        [sys.executable, "-m", "manticore.cli", "config", "--set", "device=cpu"],
         capture_output=True,
         text=True,
         check=True,
@@ -81,9 +81,9 @@ def test_continuous_learning_arguments() -> None:
 def test_promote_refuses_to_replace_a_best_model_without_force(
     project, monkeypatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from humannet.registry import Registry, save_registry
+    from manticore.registry import Registry, save_registry
 
-    monkeypatch.setenv("HUMANNET_ROOT", str(project.root))
+    monkeypatch.setenv("MANTICORE_ROOT", str(project.root))
     save_registry(project, Registry(versions=[{"version": 1, "name": "v0001"}], best="v0001"))
     model = project.root / "m.pt"
     model.write_bytes(b"")
@@ -92,7 +92,7 @@ def test_promote_refuses_to_replace_a_best_model_without_force(
 
 
 def test_time_control_argument() -> None:
-    from humannet.cli import _time_control
+    from manticore.cli import _time_control
 
     assert _time_control("10+0.1") == (10.0, 0.1)
     assert _time_control("60") == (60.0, 0.0)

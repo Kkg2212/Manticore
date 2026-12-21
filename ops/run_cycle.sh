@@ -1,7 +1,7 @@
 #!/bin/sh
-# One HumanNet cycle (ingest, prep, fine-tune, gate, promote), as run nightly by launchd.
+# One Manticore cycle (ingest, prep, fine-tune, gate, promote), as run nightly by launchd.
 # Keeps the Mac awake while it works and writes a dated log to runs/logs/. Extra arguments
-# go to `humannet cycle`, e.g. --skip-ingest or --set gate.sprt.max_games=200.
+# go to `manticore cycle`, e.g. --skip-ingest or --set gate.sprt.max_games=200.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 1
@@ -21,7 +21,7 @@ if [ -z "$uv" ]; then
 fi
 
 echo "cycle started $(date)" >> "$log"
-/usr/bin/caffeinate -i "$uv" run --quiet --project "$root" humannet cycle "$@" >> "$log" 2>&1
+/usr/bin/caffeinate -i "$uv" run --quiet --project "$root" manticore cycle "$@" >> "$log" 2>&1
 status=$?
 echo "cycle finished $(date) with exit code $status" >> "$log"
 exit $status

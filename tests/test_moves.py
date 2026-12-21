@@ -9,7 +9,7 @@ import chess
 import numpy as np
 import pytest
 
-from humannet.prep.moves import (
+from manticore.prep.moves import (
     POLICY_SIZE,
     VALID_INDICES,
     encode_move,

@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import torch
 
-from humannet.engine.evaluator import Evaluation, Evaluator
-from humannet.engine.mcts import (
+from manticore.engine.evaluator import Evaluation, Evaluator
+from manticore.engine.mcts import (
     MCTS,
     Node,
     SearchLimits,
@@ -23,7 +23,7 @@ from humannet.engine.mcts import (
     wdl_permille,
     wdl_to_cp,
 )
-from humannet.model.checkpoint import load_model
+from manticore.model.checkpoint import load_model
 
 MATE_IN_ONE = [
     ("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8"),  # back rank
@@ -320,7 +320,7 @@ def test_pipelined_search_finds_mate_in_one(pipelined, fen: str, mate: str) -> N
 def test_folded_batch_norm_matches_the_network(evaluator) -> None:
     import copy
 
-    from humannet.engine.evaluator import fold_batch_norm
+    from manticore.engine.evaluator import fold_batch_norm
 
     model = copy.deepcopy(evaluator.model)
     for module in model.modules():
@@ -337,7 +337,7 @@ def test_folded_batch_norm_matches_the_network(evaluator) -> None:
 
 
 @pytest.mark.skipif(
-    not __import__("humannet.engine.evaluator", fromlist=["x"]).coreml_available(),
+    not __import__("manticore.engine.evaluator", fromlist=["x"]).coreml_available(),
     reason="ONNX Runtime has no CoreML provider here",
 )
 def test_coreml_backend_matches_torch(tiny_model_path) -> None:

@@ -1,7 +1,8 @@
 """Write the play network (GenericNet: batch norm and player id 0 folded in) as the flat
 weight file the WebAssembly engine embeds.
 
-usage: uv run python wasm/export_weights.py [--model models/best/model.pt] [--out wasm/build/weights.bin]
+usage:
+  uv run python wasm/export_weights.py [--model models/best/model.pt] [--out wasm/build/weights.bin]
 
 Layout (little endian): magic b"HNW1", seven int32 (in_planes, filters, blocks, se_hidden,
 policy_planes, value_channels, value_hidden), then every tensor as float16 in PyTorch's own
@@ -24,8 +25,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from humannet.engine.evaluator import GenericNet
-from humannet.model.checkpoint import load_model
+from manticore.engine.evaluator import GenericNet
+from manticore.model.checkpoint import load_model
 
 
 def tensors(net: GenericNet) -> list[torch.Tensor]:
@@ -33,7 +34,12 @@ def tensors(net: GenericNet) -> list[torch.Tensor]:
     for block in net.blocks:
         out += [block.conv1.weight, block.conv1.bias, block.conv2.weight, block.conv2.bias]
         out += [block.se.fc1.weight, block.se.fc1.bias, block.se.fc2.weight, block.se.fc2.bias]
-    out += [net.policy_conv.weight, net.policy_conv.bias, net.policy_out.weight, net.policy_out.bias]
+    out += [
+        net.policy_conv.weight,
+        net.policy_conv.bias,
+        net.policy_out.weight,
+        net.policy_out.bias,
+    ]
     out += [net.value_conv.weight, net.value_conv.bias, net.value_fc.weight, net.value_fc.bias]
     out += [net.value_out.weight, net.value_out.bias]
     return out
@@ -52,8 +58,14 @@ def main() -> None:
         assert t is not None
     hidden = net.blocks[0].se.fc1.out_features
     header = b"HNW1" + struct.pack(
-        "<7i", shape.in_planes, shape.filters, shape.blocks, hidden,
-        net.policy_out.out_channels, net.value_conv.out_channels, net.value_fc.out_features,
+        "<7i",
+        shape.in_planes,
+        shape.filters,
+        shape.blocks,
+        hidden,
+        net.policy_out.out_channels,
+        net.value_conv.out_channels,
+        net.value_fc.out_features,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     count = 0
@@ -64,8 +76,10 @@ def main() -> None:
             assert np.isfinite(a).all()
             fh.write(a.tobytes())
             count += a.size
-    print(f"{args.model} (step {payload.get('step', '?')}): {count:,} weights -> {args.out} "
-          f"({args.out.stat().st_size / 1e6:.1f} MB)")
+    print(
+        f"{args.model} (step {payload.get('step', '?')}): {count:,} weights -> {args.out} "
+        f"({args.out.stat().st_size / 1e6:.1f} MB)"
+    )
 
 
 if __name__ == "__main__":

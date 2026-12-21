@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from humannet.ingest.state import GameRow, StateDB
+from manticore.ingest.state import GameRow, StateDB
 
 
 def row(game_hash: str, source: str = "lichess_dump") -> GameRow:

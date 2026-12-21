@@ -12,9 +12,9 @@ import pytest
 import torch
 
 from conftest import PLAYERS_YAML, TESTS
-from humannet.ingest.game import parse_movetext, split_pgn
-from humannet.paths import Paths
-from humannet.prep.dataset import (
+from manticore.ingest.game import parse_movetext, split_pgn
+from manticore.paths import Paths
+from manticore.prep.dataset import (
     SampleOptions,
     ShardDataset,
     SourceShards,
@@ -26,9 +26,9 @@ from humannet.prep.dataset import (
     sample_weights,
     shard_order,
 )
-from humannet.prep.encode import RECORD_DTYPE, encode_game, history_window, num_planes
-from humannet.prep.moves import POLICY_SIZE
-from humannet.prep.shards import SOURCE_IDS, load_manifest, manifest_entries
+from manticore.prep.encode import RECORD_DTYPE, encode_game, history_window, num_planes
+from manticore.prep.moves import POLICY_SIZE
+from manticore.prep.shards import SOURCE_IDS, load_manifest, manifest_entries
 from prep_helpers import GAMES, build_corpus, prep_corpus
 
 

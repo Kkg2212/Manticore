@@ -1,5 +1,5 @@
 [project]
-name = "humannet"
+name = "manticore"
 version = "0.1.0"
 description = "A chess policy/value network trained only on human games, with MCTS search and a UCI front-end."
 readme = "README.md"
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-humannet = "humannet.cli:main"
+manticore = "manticore.cli:main"
 
 [dependency-groups]
 dev = [

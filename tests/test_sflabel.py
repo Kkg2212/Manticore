@@ -9,13 +9,13 @@ import numpy as np
 import pytest
 import torch
 
-from humannet.prep import sflabel
-from humannet.prep.dataset import SampleOptions
-from humannet.prep.encode import RECORD_DTYPE, encode_game
-from humannet.prep.moves import index_to_move, legal_indices
-from humannet.prep.shards import ShardEntry
-from humannet.train.metrics import compute_losses, policy_nll
-from humannet.train.sfdata import (
+from manticore.prep import sflabel
+from manticore.prep.dataset import SampleOptions
+from manticore.prep.encode import RECORD_DTYPE, encode_game
+from manticore.prep.moves import index_to_move, legal_indices
+from manticore.prep.shards import ShardEntry
+from manticore.train.metrics import compute_losses, policy_nll
+from manticore.train.sfdata import (
     LabelDataset,
     holdout_batches,
     label_batch,
@@ -146,7 +146,7 @@ def test_stockfish_scores_from_the_side_to_move() -> None:
 
 
 def test_teacher_move_loss_mixes_only_legal_targets(tmp_path: Path) -> None:
-    from humannet.prep.encode import record_to_board
+    from manticore.prep.encode import record_to_board
 
     path = tmp_path / "chunk-00000.npz"
     _write_chunk(path, 8)

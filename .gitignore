@@ -10,6 +10,6 @@ __pycache__/
 *.onnx
 .pytest_cache/
 .ruff_cache/
-src/humannet/engine/_native/
+src/manticore/engine/_native/
 /wasm/build/
 /wasm/dist/

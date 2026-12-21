@@ -19,7 +19,7 @@ data:
                         # validation and test sets are unchanged
   decided_weight: 1.0   # loss weight once one side is decided_material points ahead (1.0 = off)
   decided_material: 5
-  prep_workers: 0       # processes for `humannet prep`, 0 = auto
+  prep_workers: 0       # processes for `manticore prep`, 0 = auto
   allow_variants: false # ingestion only; encoding supports standard chess
 
 ingest:
@@ -83,7 +83,7 @@ train:
   reply_weight: 0.25        # loss weight of the reply head
   rating_diff_dropout: 0.2  # chance the value head is not told the rating difference
   policy_result_weights: [1.0, 1.0, 1.0]  # policy-loss weight by the mover's result: loss, draw, win
-  # Stockfish value labels from `humannet label` (e.g. data/sflabels); "" = off. When set,
+  # Stockfish value labels from `manticore label` (e.g. data/sflabels); "" = off. When set,
   # batches come from the labelled positions: the value target mixes Stockfish's WDL
   # (sf_value_mix) with the game result. Set sf_policy_mix for chunks made with --policy.
   sf_labels: ""
@@ -112,7 +112,7 @@ search:
   twofold_draw: true      # a repetition of a position seen since the root counts as a draw
   syzygy_path: auto       # Syzygy tablebase folder: auto = data/syzygy, "" = none, or a path
                           # (relative to the project)
-  native: true            # walk the tree in C (engine/hnsearch.c, compiled on first use);
+  native: true            # walk the tree in C (engine/search.c, compiled on first use);
                           # false = the pure-Python search
   time_scale: 2.5         # with a clock: multiplies the normal thinking time per move (2.5 beat 1.6 by +23 Elo, 1.6 beat 1.0 by +14, at 10+0.1)
   time_hard_factor: 4.0   # an unsettled search may run on to this many times that
@@ -121,7 +121,7 @@ cycle:
   min_new_positions: 200000  # new training positions needed before a fine-tune
   new_fraction: 0.3          # share of each fine-tune batch from data the best model never saw
   keep_checkpoints: 5        # cycle fine-tune runs kept; promoted models are never deleted
-  # ingested by `humannet cycle`; lichess_dump only streams the months in ingest.dump.months
+  # ingested by `manticore cycle`; lichess_dump only streams the months in ingest.dump.months
   # and local re-reads data/import
   sources: [chesscom, lichess_elite, lichess_top, lichess_dump]
   steps: 10000               # longest fine-tune
@@ -156,10 +156,10 @@ eval:
   draw_plies: 12          # ... for this many plies, once draw_min_ply plies are played
   draw_min_ply: 80
 
-# Stockfish WASM in bench/, benchmark opponent. (Value labels use native Stockfish: humannet label.)
+# Stockfish WASM in bench/, benchmark opponent. (Value labels use native Stockfish: manticore label.)
 bench: {node: node, threads: 1, hash_mb: 16}
 
-# Opening book from the train shards' first max_ply plies (`humannet book build`). Moves are
+# Opening book from the train shards' first max_ply plies (`manticore book build`). Moves are
 # ranked by points scored minus what the players' ratings predicted, shrunk by prior_games.
 book:
   max_ply: 24           # plies counted, and the last ply the book answers

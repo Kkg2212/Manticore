@@ -1,4 +1,4 @@
-# Build HumanNet: a neural-network chess engine trained only on human games
+# Build Manticore: a neural-network chess engine trained only on human games
 
 You are working in `~/Desktop/Engine` (call it the project root). Build a complete, working, tested
 project that trains a chess neural network **exclusively on human games**, keeps ingesting new human
@@ -24,7 +24,7 @@ tests, and give me a short report at the end of each phase before moving on.
 - **Ask me before:** any download over 2 GB, installing a launchd/cron job, deleting anything I made,
   or creating accounts/tokens. Otherwise just proceed.
 - **Privacy.** Never put my name or email in HTTP headers, URLs, or committed files. Read the HTTP
-  User-Agent from an env var (`HUMANNET_USER_AGENT`, default `humannet/0.1`) and the lichess token
+  User-Agent from an env var (`MANTICORE_USER_AGENT`, default `manticore/0.1`) and the lichess token
   from `LICHESS_TOKEN` (optional). Keep secrets in `.env` (gitignored) and add `.env.example`.
 - Write clear docstrings and type hints. Prefer small, testable functions. No notebooks.
 
@@ -67,7 +67,7 @@ Engine/
   config/
     default.yaml          # every tunable lives here; CLI flags override
     players.yaml          # elite players and their verified account handles
-  src/humannet/
+  src/manticore/
     __init__.py
     config.py             # load/merge YAML + CLI overrides into typed dataclasses
     paths.py              # all data/model paths derived from the root, nothing hardcoded elsewhere
@@ -94,7 +94,7 @@ Engine/
     engine/
       mcts.py             # PUCT search
       evaluator.py        # batched NN inference with a small LRU cache
-      uci.py              # UCI protocol front-end (python -m humannet.engine.uci)
+      uci.py              # UCI protocol front-end (python -m manticore.engine.uci)
     eval/
       move_match.py       # top-1/top-3 accuracy vs real human moves, per player & rating band
       calibration.py      # value head calibration (Brier, ECE) vs real results
@@ -104,9 +104,9 @@ Engine/
       gate.py             # promote/reject a candidate
     cycle.py              # one full continuous-learning cycle (ingest -> prep -> train -> gate)
     registry.py           # models/registry.json: versions, parents, metrics, data windows
-    cli.py                # `humannet <command>` (Typer or argparse)
+    cli.py                # `manticore <command>` (Typer or argparse)
   bench/  stockfish.js  stockfish.wasm
-  ops/    com.humannet.cycle.plist.template   run_cycle.sh
+  ops/    com.manticore.cycle.plist.template   run_cycle.sh
   tests/  data/perft.json  test_*.py
   legacy/ (original JS files)
   data/   raw/  shards/  state.sqlite          (gitignored)
@@ -248,7 +248,7 @@ date plus both player names, so the same game from two sources only counts once.
   (simple time manager: ~1/30 of remaining + 0.8× increment), `stop`, `ponderhit` (no-op OK),
   `ucinewgame`, `isready`. Output `info depth/nodes/nps/score cp/wdl/pv`. Convert the W/D/L expectation
   to centipawns with a documented formula.
-- Launchable as `uv run python -m humannet.engine.uci` and via a small `bin/humannet-uci` shell
+- Launchable as `uv run python -m manticore.engine.uci` and via a small `bin/manticore-uci` shell
   script so GUIs (Cute Chess, Arena, En Croissant) can run it.
 - Test: a UCI conversation test that drives the process over stdin/stdout and checks every
   `bestmove` is legal over 30 random positions. Also a mate-in-1 test with enough nodes.
@@ -272,7 +272,7 @@ date plus both player names, so the same game from two sources only counts once.
 
 ## 10. Continuous learning (`cycle.py`, `registry.py`, `ops/`)
 
-One command, `uv run humannet cycle`, does:
+One command, `uv run manticore cycle`, does:
 1. Take a lock file (skip if another cycle is running).
 2. **Ingest** incremental games from every enabled source since each stored cursor.
 3. **Prep** only the new games into new shards; refresh the manifest; roll the val/test months
@@ -289,20 +289,20 @@ One command, `uv run humannet cycle`, does:
    never delete a promoted one.
 8. Release the lock and log a one-paragraph summary.
 
-Provide `ops/com.humannet.cycle.plist.template` (nightly at 03:00) and `ops/run_cycle.sh`, with
+Provide `ops/com.manticore.cycle.plist.template` (nightly at 03:00) and `ops/run_cycle.sh`, with
 install instructions in the README, but **do not install the launchd job yourself**. Ask me first.
 
 ## 11. CLI (`cli.py`)
 
 ```
-humannet ingest [--source lichess_top|lichess_dump|chesscom|twic|all] [--months 2026-10]
-humannet prep
-humannet train pretrain|finetune [--resume] [--smoke]
-humannet eval move-match|calibration|match|ladder [--model PATH]
-humannet gate --candidate PATH
-humannet cycle
-humannet export --model PATH
-humannet stats            # games/positions per source, player, month; latest metrics
+manticore ingest [--source lichess_top|lichess_dump|chesscom|twic|all] [--months 2026-10]
+manticore prep
+manticore train pretrain|finetune [--resume] [--smoke]
+manticore eval move-match|calibration|match|ladder [--model PATH]
+manticore gate --candidate PATH
+manticore cycle
+manticore export --model PATH
+manticore stats            # games/positions per source, player, month; latest metrics
 ```
 
 ## 12. Testing + quality
@@ -326,7 +326,7 @@ humannet stats            # games/positions per source, player, month; latest me
 3. **Ingest:** state/dedup, filters, lichess API, chess.com, dump streamer; verify player handles
    and report which are valid. Do a small live run (e.g. last 2 months for each elite account, top 20
    lichess blitz players' last 500 games, a capped sample of 50k games from one dump month).
-   *Done when:* `humannet stats` shows real counts and a second ingest adds 0.
+   *Done when:* `manticore stats` shows real counts and a second ingest adds 0.
 4. **Prep + model + training:** shards, dataset, net, train loop, `--smoke`, then a real short
    pretraining run (~1 hour) on what's ingested. Report positions/sec on MPS, val top-1.
 5. **Search + UCI + eval:** MCTS, UCI, move-match, calibration, match runner, SPRT, Stockfish ladder.

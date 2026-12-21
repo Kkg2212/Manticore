@@ -10,17 +10,17 @@ import numpy as np
 import pytest
 
 from conftest import save_tiny_model
-from humannet.config import load_config
-from humannet.eval import calibration as cal
-from humannet.eval.move_match import run_move_match
-from humannet.eval.openings import (
+from manticore.config import load_config
+from manticore.eval import calibration as cal
+from manticore.eval.move_match import run_move_match
+from manticore.eval.openings import (
     Opening,
     is_balanced,
     material,
     save_openings,
     select_openings,
 )
-from humannet.eval.testdata import (
+from manticore.eval.testdata import (
     PHASES,
     game_phase,
     non_pawn_material,
@@ -28,9 +28,9 @@ from humannet.eval.testdata import (
     rating_band,
     split_items,
 )
-from humannet.model.checkpoint import load_model
-from humannet.paths import Paths
-from humannet.prep.encode import encode_game
+from manticore.model.checkpoint import load_model
+from manticore.paths import Paths
+from manticore.prep.encode import encode_game
 from prep_helpers import prepared_project
 
 

@@ -1,17 +1,17 @@
-"""`humannet maintain`: human-only re-check, orphan removal and dedup key backfill."""
+"""`manticore maintain`: human-only re-check, orphan removal and dedup key backfill."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from humannet.config import Account, Player, load_config, load_players
-from humannet.ingest.game import IngestGame, parse_movetext
-from humannet.ingest.maintenance import maintain
-from humannet.ingest.pgn_store import PgnStore, format_pgn
-from humannet.ingest.runner import run_ingest
-from humannet.ingest.session import PlayerIndex
-from humannet.ingest.state import GameRow, StateDB
-from humannet.paths import Paths
+from manticore.config import Account, Player, load_config, load_players
+from manticore.ingest.game import IngestGame, parse_movetext
+from manticore.ingest.maintenance import maintain
+from manticore.ingest.pgn_store import PgnStore, format_pgn
+from manticore.ingest.runner import run_ingest
+from manticore.ingest.session import PlayerIndex
+from manticore.ingest.state import GameRow, StateDB
+from manticore.paths import Paths
 
 MOVES = "1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be6 8. f3 Be7"
 

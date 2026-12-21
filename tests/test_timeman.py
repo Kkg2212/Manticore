@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from humannet.engine.timeman import (
+from manticore.engine.timeman import (
     Clock,
     expected_moves_left,
     opponent_factor,

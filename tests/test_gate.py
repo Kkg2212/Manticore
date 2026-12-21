@@ -10,8 +10,8 @@ import pytest
 import torch
 
 from conftest import save_tiny_model
-from humannet.config import load_config
-from humannet.eval.gate import (
+from manticore.config import load_config
+from manticore.eval.gate import (
     Check,
     GateReport,
     compare_move_match,
@@ -22,10 +22,10 @@ from humannet.eval.gate import (
     sanity_check,
     sprt_check,
 )
-from humannet.eval.testdata import Predictions
-from humannet.model.net import HumanNet, NetShape
-from humannet.paths import Paths
-from humannet.prep.shards import SOURCE_IDS
+from manticore.eval.testdata import Predictions
+from manticore.model.net import Manticore, NetShape
+from manticore.paths import Paths
+from manticore.prep.shards import SOURCE_IDS
 from prep_helpers import prepared_project
 
 CPU = ["--set", "device=cpu"]
@@ -100,7 +100,7 @@ def test_no_improvement_fails() -> None:
 
 
 def test_nan_weights_are_found() -> None:
-    model = HumanNet(NetShape(blocks=1, filters=8))
+    model = Manticore(NetShape(blocks=1, filters=8))
     assert nonfinite_tensors(model) == []
     with torch.no_grad():
         model.blocks[0].conv1.weight[0, 0, 0, 0] = float("nan")

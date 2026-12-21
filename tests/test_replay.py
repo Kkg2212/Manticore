@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from humannet.paths import Paths
-from humannet.prep.dataset import SampleOptions, ShardDataset
-from humannet.prep.shards import SOURCE_IDS, ShardEntry, load_manifest, manifest_entries
-from humannet.train.replay import finetune_steps, plan_from_payload, plan_replay, train_shards
+from manticore.paths import Paths
+from manticore.prep.dataset import SampleOptions, ShardDataset
+from manticore.prep.shards import SOURCE_IDS, ShardEntry, load_manifest, manifest_entries
+from manticore.train.replay import finetune_steps, plan_from_payload, plan_replay, train_shards
 from prep_helpers import prepared_project
 
 WEIGHTS = {"elite": 0.2, "lichess_top": 0.2, "local_otb": 0.6, "lichess_dump": 0.0}

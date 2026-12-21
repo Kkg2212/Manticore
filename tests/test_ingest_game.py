@@ -8,7 +8,7 @@ import chess
 import chess.pgn
 import pytest
 
-from humannet.ingest.game import (
+from manticore.ingest.game import (
     IngestGame,
     classify_speed,
     game_hash,
@@ -18,7 +18,7 @@ from humannet.ingest.game import (
     parse_time_control,
     split_pgn,
 )
-from humannet.ingest.pgn_store import format_clock, format_pgn, partition_name
+from manticore.ingest.pgn_store import format_clock, format_pgn, partition_name
 
 MOVETEXT = (
     "1. e4 { [%eval 0.17] [%clk 0:03:00] } 1... e5?! { [%clk 0:02:58.5] } "
@@ -143,8 +143,8 @@ def test_clean_pgn_drops_evals_nags_and_notes_but_round_trips() -> None:
     text = format_pgn(game, "abc123")
     for junk in ("%eval", "$1", "?!", "!!", "a note", "f4", "Opening"):
         assert junk not in text
-    assert '[HumanNetHash "abc123"]' in text
-    assert '[HumanNetSource "lichess_dump"]' in text
+    assert '[ManticoreHash "abc123"]' in text
+    assert '[ManticoreSource "lichess_dump"]' in text
     assert "[%clk 0:03:00]" in text and "[%clk 0:02:58.5]" in text
     reparsed = chess.pgn.read_game(io.StringIO(text))
     assert [m.uci() for m in reparsed.mainline_moves()] == game.uci()

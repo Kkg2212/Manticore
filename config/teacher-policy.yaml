@@ -1,4 +1,4 @@
-# Fine-tune the 15x192 checkpoint on chunks generated with humannet label --policy.
+# Fine-tune the 15x192 checkpoint on chunks generated with manticore label --policy.
 model:
   blocks: 15
   filters: 192

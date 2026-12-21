@@ -12,21 +12,21 @@ import chess.pgn
 import pytest
 
 from conftest import FIXTURES
-from humannet.config import BenchConfig
-from humannet.eval.ladder import estimate_rating
-from humannet.eval.match import (
+from manticore.config import BenchConfig
+from manticore.eval.ladder import estimate_rating
+from manticore.eval.match import (
     Adjudication,
     EngineSpec,
     GameResult,
     MatchResult,
     adjudicate,
     bench_spec,
-    humannet_spec,
+    manticore_spec,
     run_match,
 )
-from humannet.eval.openings import Opening
-from humannet.eval.sprt import SPRT
-from humannet.paths import get_paths
+from manticore.eval.openings import Opening
+from manticore.eval.sprt import SPRT
+from manticore.paths import get_paths
 
 RULES = Adjudication(
     resign_cp=1000, resign_plies=4, draw_cp=10, draw_plies=4, draw_min_ply=20, max_plies=60
@@ -38,7 +38,7 @@ OPENINGS = [
 
 
 def tiny(model: Path, name: str) -> EngineSpec:
-    return humannet_spec(model, name=name, nodes=8, extra_args=["--set", "device=cpu"])
+    return manticore_spec(model, name=name, nodes=8, extra_args=["--set", "device=cpu"])
 
 
 def broken(mode: str) -> EngineSpec:

@@ -5,8 +5,8 @@ from __future__ import annotations
 import chess
 import pytest
 
-from humannet.config import load_config
-from humannet.ingest.filters import (
+from manticore.config import load_config
+from manticore.ingest.filters import (
     HEADER_FILTERS,
     MOVE_FILTERS,
     FilterSettings,
@@ -14,7 +14,7 @@ from humannet.ingest.filters import (
     first_rejection,
     header_rejection,
 )
-from humannet.ingest.game import IngestGame, parse_movetext
+from manticore.ingest.game import IngestGame, parse_movetext
 
 # 24 plies of a real game opening.
 MOVES = parse_movetext(

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from humannet.config import load_env
-from humannet.ingest import chesscom, lichess_api
-from humannet.ingest.http import HttpClient
-from humannet.ingest.lichess_dump import dump_url
+from manticore.config import load_env
+from manticore.ingest import chesscom, lichess_api
+from manticore.ingest.http import HttpClient
+from manticore.ingest.lichess_dump import dump_url
 
 pytestmark = pytest.mark.network
 

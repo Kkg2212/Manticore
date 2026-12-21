@@ -7,13 +7,13 @@ from collections import defaultdict
 import numpy as np
 import pytest
 
-from humannet.ingest.local_pgn import game_from_local_pgn
-from humannet.ingest.pgn_store import PgnStore, format_pgn
-from humannet.ingest.state import GameRow, StateDB, utc_now
-from humannet.paths import SPLITS, Paths
-from humannet.prep.encode import RECORD_DTYPE, record_to_board
-from humannet.prep.moves import index_to_move
-from humannet.prep.shards import (
+from manticore.ingest.local_pgn import game_from_local_pgn
+from manticore.ingest.pgn_store import PgnStore, format_pgn
+from manticore.ingest.state import GameRow, StateDB, utc_now
+from manticore.paths import SPLITS, Paths
+from manticore.prep.encode import RECORD_DTYPE, record_to_board
+from manticore.prep.moves import index_to_move
+from manticore.prep.shards import (
     SOURCE_IDS,
     assign_splits,
     load_manifest,

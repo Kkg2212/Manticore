@@ -14,14 +14,14 @@ import numpy as np
 import pytest
 
 from conftest import FIXTURES, TESTS
-from humannet.config import SearchConfig
-from humannet.engine import native
-from humannet.engine.evaluator import Evaluator
-from humannet.engine.mcts import MCTS, SearchLimits, legal_moves, terminal_value
-from humannet.engine.native import NativeMCTS, make_search
-from humannet.engine.tablebase import DRAW, LOSS, Tablebase
-from humannet.model.checkpoint import load_model
-from humannet.prep.encode import encode_board
+from manticore.config import SearchConfig
+from manticore.engine import native
+from manticore.engine.evaluator import Evaluator
+from manticore.engine.mcts import MCTS, SearchLimits, legal_moves, terminal_value
+from manticore.engine.native import NativeMCTS, make_search
+from manticore.engine.tablebase import DRAW, LOSS, Tablebase
+from manticore.model.checkpoint import load_model
+from manticore.prep.encode import encode_board
 
 pytestmark = pytest.mark.skipif(not native.available(), reason="no C compiler")
 

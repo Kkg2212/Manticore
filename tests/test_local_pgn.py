@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from humannet.config import load_config
-from humannet.ingest.local_pgn import fix_date, iter_pgn_texts
-from humannet.ingest.runner import run_ingest
-from humannet.ingest.session import name_key
-from humannet.ingest.state import StateDB
-from humannet.paths import Paths
+from manticore.config import load_config
+from manticore.ingest.local_pgn import fix_date, iter_pgn_texts
+from manticore.ingest.runner import run_ingest
+from manticore.ingest.session import name_key
+from manticore.ingest.state import StateDB
+from manticore.paths import Paths
 
 MOVES_30 = (
     "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Be3 e5 7.Nb3 Be6 8.f3 Be7\n"
@@ -100,7 +100,7 @@ def test_import_is_filtered_attributed_and_idempotent(project: Paths, tmp_path: 
         rows = state.query("SELECT source, date, path FROM games")
     assert rows == [("local", "2001-01-01", "local/praggnanandhaa/2001-01.pgn")]
     stored = (project.raw / "local" / "praggnanandhaa" / "2001-01.pgn").read_text()
-    assert '[HumanNetSource "local"]' in stored
+    assert '[ManticoreSource "local"]' in stored
     (again,) = run_ingest(cfg, project, "local", files=[(path, "praggnanandhaa")])
     assert again.added == 0 and again.duplicates == 1
 

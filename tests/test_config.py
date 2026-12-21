@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from humannet.config import (
+from manticore.config import (
     Account,
     Config,
     ConfigError,
@@ -20,7 +20,7 @@ from humannet.config import (
     resolve_device,
     to_dict,
 )
-from humannet.paths import Paths, get_paths
+from manticore.paths import Paths, get_paths
 
 # Section 14 of BUILD_PROMPT.md, verbatim.
 SPEC_DEFAULTS = yaml.safe_load(
@@ -91,7 +91,7 @@ def test_defaults_match_the_build_spec() -> None:
 
 
 def test_default_source_weights_cover_every_shard_source() -> None:
-    from humannet.prep.shards import SHARD_SOURCES
+    from manticore.prep.shards import SHARD_SOURCES
 
     weights = load_config().data.source_weights
     assert set(weights) == set(SHARD_SOURCES)
@@ -230,14 +230,14 @@ def test_resolve_device() -> None:
 
 def test_env_defaults_without_dotenv(tmp_path: Path) -> None:
     env = load_env(Paths(tmp_path), environ={})
-    assert env.user_agent == "humannet/0.1"
+    assert env.user_agent == "manticore/0.1"
     assert env.lichess_token is None
 
 
 def test_dotenv_is_read_and_real_env_wins(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(
         "# comment\n"
-        'export HUMANNET_USER_AGENT="research-bot/1.0"\n'
+        'export MANTICORE_USER_AGENT="research-bot/1.0"\n'
         "LICHESS_TOKEN=lip_abc\n"
         "\n"
         "NOT A PAIR\n"
@@ -250,8 +250,8 @@ def test_dotenv_is_read_and_real_env_wins(tmp_path: Path) -> None:
 
 
 def test_empty_values_fall_back_to_defaults(tmp_path: Path) -> None:
-    env = load_env(Paths(tmp_path), environ={"HUMANNET_USER_AGENT": " ", "LICHESS_TOKEN": ""})
-    assert env.user_agent == "humannet/0.1"
+    env = load_env(Paths(tmp_path), environ={"MANTICORE_USER_AGENT": " ", "LICHESS_TOKEN": ""})
+    assert env.user_agent == "manticore/0.1"
     assert env.lichess_token is None
 
 
@@ -261,7 +261,7 @@ def test_token_never_appears_in_repr() -> None:
 
 def test_env_example_lists_the_variables() -> None:
     text = (get_paths().root / ".env.example").read_text(encoding="utf-8")
-    assert "HUMANNET_USER_AGENT=" in text
+    assert "MANTICORE_USER_AGENT=" in text
     assert "LICHESS_TOKEN=" in text
 
 

@@ -8,19 +8,19 @@ import json
 import pytest
 
 from conftest import fixture_text
-from humannet.ingest import chesscom
-from humannet.ingest.chesscom import (
+from manticore.ingest import chesscom
+from manticore.ingest.chesscom import (
     game_from_json,
     months_between,
     plan_months,
     shift_month,
     termination_from_results,
 )
-from humannet.ingest.filters import FilterSettings, first_rejection
-from humannet.ingest.pgn_store import PgnStore, format_pgn
-from humannet.ingest.session import IngestSession, PlayerIndex
-from humannet.ingest.state import StateDB
-from humannet.paths import Paths
+from manticore.ingest.filters import FilterSettings, first_rejection
+from manticore.ingest.pgn_store import PgnStore, format_pgn
+from manticore.ingest.session import IngestSession, PlayerIndex
+from manticore.ingest.state import StateDB
+from manticore.paths import Paths
 
 ARCHIVE = json.loads(fixture_text("chesscom_archive_rpragchess_2026_10.json"))
 

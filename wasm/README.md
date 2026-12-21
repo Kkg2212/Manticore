@@ -1,6 +1,6 @@
-# HumanNet in WebAssembly
+# Manticore in WebAssembly
 
-`dist/humannet.js` + `dist/humannet.wasm`: the best model as a standalone UCI engine, packaged
+`dist/manticore.js` + `dist/manticore.wasm`: the best model as a standalone UCI engine, packaged
 the way Stockfish.js is. No Python, PyTorch or ONNX Runtime needed: the network weights
 (float16, 22 MB) are inside the `.wasm`. Keep the two files together and named as they are;
 the loader looks for the `.wasm` next to itself.
@@ -24,15 +24,15 @@ load it; Safari 27 does not. It changes nothing when the network runs on the GPU
 **Node** (UCI on stdin/stdout, like `node stockfish.js`):
 
 ```sh
-node wasm/dist/humannet.js
+node wasm/dist/manticore.js
 ```
 
-A GUI or python-chess can run `node /full/path/to/humannet.js` as the engine command.
+A GUI or python-chess can run `node /full/path/to/manticore.js` as the engine command.
 
 **Browser** (a Web Worker, like Stockfish.js):
 
 ```js
-const engine = new Worker("humannet.js");
+const engine = new Worker("manticore.js");
 engine.onmessage = (e) => console.log(e.data);  // one UCI line per message
 engine.postMessage("uci");
 engine.postMessage("position startpos moves e2e4");
@@ -43,11 +43,11 @@ Threads need `SharedArrayBuffer`, so the page must be served with
 `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
 (the same requirement as Stockfish.js's multithreaded build).
 
-**Node as a library**: `const engine = require("./humannet.js")`, then
+**Node as a library**: `const engine = require("./manticore.js")`, then
 `engine.addMessageListener(line => ...)` and `engine.postMessage("uci")`.
 
 **GPU**: in a browser with WebGPU the network runs on the GPU automatically (the `.js` and
-`.wasm` are the same files; the WebGPU code is inside `humannet.js`). On start the engine prints
+`.wasm` are the same files; the WebGPU code is inside `manticore.js`). On start the engine prints
 `info string network on the GPU (<adapter>)`, or `info string GPU not used: <reason>` and uses
 the CPU. If the GPU errors, the device is lost, or a batch takes over 5 s during a game, it
 switches to the CPU and says so. Node has no WebGPU and always uses the CPU. `setoption name GPU value false` forces the CPU.
@@ -56,10 +56,10 @@ switches to the CPU and says so. Node has no WebGPU and always uses the CPU. `se
 
 | part | source |
 |---|---|
-| tree search, move generator, game ends, input planes, cache | `src/humannet/engine/hnsearch.c`, compiled unchanged (move priors kept as float: WebAssembly has no float16) |
+| tree search, move generator, game ends, input planes, cache | `src/manticore/engine/search.c`, compiled unchanged (move priors kept as float: WebAssembly has no float16) |
 | network | `wasm/nn.c`: GenericNet (batch norm and the generic player folded in) on the CPU, WASM SIMD, Winograd F(4x4,3x3) convolutions (SIMD transforms), a pthread pool |
 | UCI, clock plan, stopping rules, output | `wasm/engine.c`: ports of `engine/uci.py`, `engine/timeman.py` and `NativeMCTS.search` |
-| network on the GPU | `wasm/gpu.js` (appended to `humannet.js`): WebGPU/WGSL kernels for the input convolution, Winograd transforms, a tiled batched GEMM, squeeze-excitation and the value head, using the same prepared weights as `nn.c` (the Winograd weights and intermediate tiles stored as float16, unpacked to float32 for the arithmetic; no optional WebGPU feature needed); the search keeps one batch in flight on the GPU while it gathers the next |
+| network on the GPU | `wasm/gpu.js` (appended to `manticore.js`): WebGPU/WGSL kernels for the input convolution, Winograd transforms, a tiled batched GEMM, squeeze-excitation and the value head, using the same prepared weights as `nn.c` (the Winograd weights and intermediate tiles stored as float16, unpacked to float32 for the arithmetic; no optional WebGPU feature needed); the search keeps one batch in flight on the GPU while it gathers the next |
 | I/O glue | `wasm/post.js` |
 
 Search settings are those of `config/default.yaml` (except c_puct, tuned by self-play for the node counts here: 0.8 on the

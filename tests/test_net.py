@@ -6,15 +6,15 @@ import chess
 import numpy as np
 import torch
 
-from humannet.config import ModelConfig
-from humannet.model.net import HumanNet, NetShape, count_parameters, masked_logits
-from humannet.prep.encode import encode_board, num_planes
-from humannet.prep.moves import POLICY_SIZE, legal_mask
+from manticore.config import ModelConfig
+from manticore.model.net import Manticore, NetShape, count_parameters, masked_logits
+from manticore.prep.encode import encode_board, num_planes
+from manticore.prep.moves import POLICY_SIZE, legal_mask
 
 
-def small(**kwargs) -> HumanNet:
+def small(**kwargs) -> Manticore:
     torch.manual_seed(0)
-    return HumanNet(NetShape(blocks=2, filters=16, **kwargs)).eval()
+    return Manticore(NetShape(blocks=2, filters=16, **kwargs)).eval()
 
 
 def test_forward_shapes() -> None:
@@ -64,6 +64,6 @@ def test_rating_conditioning_is_optional() -> None:
 
 def test_default_config_parameter_count() -> None:
     shape = NetShape.from_config(ModelConfig(), history_plies=0)
-    params = count_parameters(HumanNet(shape))
+    params = count_parameters(Manticore(shape))
     # 10 blocks x 128 filters with SE; see the phase 4 notes on the 5-10M target
     assert 3_000_000 < params < 4_000_000

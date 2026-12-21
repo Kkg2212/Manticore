@@ -21,7 +21,7 @@ import httpx
 import pytest
 import zstandard
 
-from humannet.paths import Paths
+from manticore.paths import Paths
 
 TESTS = Path(__file__).parent
 FIXTURES = TESTS / "fixtures"
@@ -253,11 +253,11 @@ def save_tiny_model(path: Path, seed: int = 0, **shape: Any) -> Path:
 
     import torch
 
-    from humannet.model.net import HumanNet, NetShape
+    from manticore.model.net import Manticore, NetShape
 
     torch.manual_seed(seed)
     net_shape = NetShape(**{"blocks": 1, "filters": 16, **shape})
-    model = HumanNet(net_shape)
+    model = Manticore(net_shape)
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
