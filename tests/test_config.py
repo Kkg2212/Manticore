@@ -73,6 +73,11 @@ SPEC_DEVIATIONS = {
     "data.source_weights.lichess_dump",
     "data.source_weights.elite",
     "data.source_weights.lichess_top",
+    # tuned by A/B matches at 200 ms/move (2026-11-28): 1.2 with policy_temperature 1.6
+    "search.c_puct",
+    # 2026-12-01: with float16 on the Neural Engine the tree walk is the bottleneck, so
+    # smaller batches cost no speed; 16 beat 32 by 26 Elo in 200 games at 200 ms/move
+    "search.batch",
 }
 
 

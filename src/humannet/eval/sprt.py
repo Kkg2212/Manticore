@@ -59,10 +59,6 @@ def llr(counts: Sequence[float], scores: Sequence[float], elo0: float, elo1: flo
     return n * (s1 - s0) * (2.0 * mean - s0 - s1) / (2.0 * var)
 
 
-def llr_trinomial(wins: int, draws: int, losses: int, elo0: float, elo1: float) -> float:
-    return llr((losses, draws, wins), TRINOMIAL_SCORES, elo0, elo1)
-
-
 def llr_pentanomial(pairs: Sequence[int], elo0: float, elo1: float) -> float:
     """``pairs[k]`` is the number of game pairs in which the candidate scored k / 2 points."""
     if len(pairs) != 5:
@@ -82,10 +78,18 @@ class SPRT:
     alpha: float = 0.05
     beta: float = 0.05
     max_games: int = 600
+    min_games: int = 40
 
     def status(self, value: float, games: int) -> str:
-        """``H1``, ``H0``, ``inconclusive`` (max games reached) or ``continue``."""
+        """``H1``, ``H0``, ``inconclusive`` (max games reached) or ``continue``.
+
+        No decision before ``min_games``: after only a few games the score variance is
+        badly underestimated (two identical pairs give almost zero), which inflates the
+        LLR and could end a test on noise.
+        """
         lower, upper = bounds(self.alpha, self.beta)
+        if games < min(self.min_games, self.max_games):
+            return "continue"
         if value >= upper:
             return "H1"
         if value <= lower:

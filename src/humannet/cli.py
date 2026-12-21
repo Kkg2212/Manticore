@@ -141,15 +141,27 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--games", type=int, metavar="N", help="games per match or level")
     evaluate.add_argument("--movetime", type=int, metavar="MS", help="time per move")
     evaluate.add_argument(
+        "--tc",
+        type=_time_control,
+        metavar="BASE+INC",
+        help="`match`: play on a chess clock instead, e.g. 10+0.1 (seconds); losing on "
+        "time loses the game",
+    )
+    evaluate.add_argument(
         "--elo", type=int, help="benchmark strength for `match`, 0 = full strength"
     )
     evaluate.add_argument("--elos", type=int, nargs="+", metavar="ELO", help="ladder levels")
     evaluate.add_argument(
         "--opponent", default="bench", help="`match` opponent: bench (default) or a checkpoint"
     )
-    evaluate.add_argument("--human", action="store_true", help="play in HumanMode (policy only)")
-    evaluate.add_argument("--temperature", type=float, default=0.0)
-    evaluate.add_argument("--player", default="generic", help="player id to play as")
+    evaluate.add_argument(
+        "--opponent-set",
+        action="append",
+        default=[],
+        metavar="K=V",
+        help="extra override for a checkpoint opponent only, e.g. search.draw_score=0 "
+        "(repeatable; with --opponent set to the same model this A/B-tests a setting)",
+    )
     evaluate.add_argument(
         "--sprt", action="store_true", help="stop a match once the SPRT (gate.sprt) decides"
     )
@@ -190,6 +202,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--out", type=Path, help="output file (default: next to the model)")
 
+    book = sub.add_parser("book", parents=[common], help="build or look into the opening book")
+    book_sub = book.add_subparsers(dest="book_command", required=True)
+    book_sub.add_parser("build", parents=[common], help="count the train shards' opening plies")
+    probe = book_sub.add_parser("probe", parents=[common], help="show the book moves of a position")
+    probe.add_argument("moves", nargs="*", help="UCI moves from the start position")
+    probe.add_argument("--fen", help="position to look up instead of moves from the start")
+
+    label = sub.add_parser(
+        "label",
+        parents=[common],
+        help="label training positions with engine evaluations and optional moves",
+    )
+    label.add_argument("--positions", type=int, default=4_000_000, metavar="N")
+    label.add_argument("--nodes", type=int, default=20_000, help="Stockfish nodes per position")
+    label.add_argument("--workers", type=int, default=8, help="Stockfish processes")
+    label.add_argument("--stockfish", metavar="PATH", help="native Stockfish binary")
+    label.add_argument("--policy", action="store_true", help="also save the engine’s best move")
+    label.add_argument("--chunk-positions", type=int, default=200_000, metavar="N")
+    label.add_argument(
+        "--out", type=Path, metavar="DIR", help="default data/sflabels or data/sfpolicy"
+    )
+
     sub.add_parser(
         "verify-players", parents=[common], help="check the accounts in config/players.yaml"
     )
@@ -200,6 +234,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-check stored games (human-only rules), drop orphans, build dedup keys",
     )
     return parser
+
+
+def _book(cfg: Config, paths: Paths, args: argparse.Namespace) -> int:
+    import chess
+
+    from humannet.engine.book import Book, build_book
+
+    if args.book_command == "build":
+        print(build_book(paths, cfg.book).describe())
+        return 0
+    if not paths.book.is_file():
+        print("no book yet: run `humannet book build`", file=sys.stderr)
+        return 1
+    board = chess.Board(args.fen) if args.fen else chess.Board()
+    for text in args.moves:
+        board.push_uci(text)
+    book = Book.load(paths.book)
+    entries = book.entries(board)
+    if not entries:
+        print("position not in the book")
+        return 0
+    scored = dict((m.move, v) for m, v in book.candidates(board, cfg.book))
+    choice = book.choose(board, cfg.book)
+    total = sum(m.games for m in entries)
+    print(f"{board.fen()}\n{total:,} games")
+    print(f"{'move':<8}{'games':>10}{'share':>8}{'score':>8}{'excess':>9}{'ranked':>9}")
+    for m in entries:
+        ranked = f"{scored[m.move]:+.4f}" if m.move in scored else "-"
+        mark = "  <- book move" if choice is not None and m.move == choice.move else ""
+        print(
+            f"{board.san(m.move):<8}{m.games:>10,}{m.games / total:>8.1%}{m.score:>8.3f}"
+            f"{m.excess:>+9.3f}{ranked:>9}{mark}"
+        )
+    return 0
 
 
 def _verify_players(paths: Paths) -> int:
@@ -235,6 +303,18 @@ def _verify_players(paths: Paths) -> int:
     out.write_text(json.dumps([asdict(c) for c in checks], indent=1), encoding="utf-8")
     print(f"\nreport written to {out}")
     return 0
+
+
+def _time_control(text: str) -> tuple[float, float]:
+    """``BASE+INC`` in seconds (``60`` alone means no increment)."""
+    base, _, inc = text.partition("+")
+    try:
+        clock = (float(base), float(inc or 0))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected BASE+INC in seconds, got {text!r}") from None
+    if clock[0] <= 0 or clock[1] < 0:
+        raise argparse.ArgumentTypeError(f"expected BASE > 0 and INC >= 0, got {text!r}")
+    return clock
 
 
 def _engine_args(args: argparse.Namespace) -> list[str]:
@@ -407,18 +487,8 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
     )
     save_openings(run_dir / "openings.json", openings)
     passthrough = _engine_args(args)
-    name = "HumanNet" + (" HumanMode" if args.human else "")
-    if args.player != "generic":
-        name += f" ({args.player})"
-    settings = {
-        "movetime_ms": movetime,
-        "nodes": args.nodes,
-        "human": args.human,
-        "temperature": args.temperature,
-        "player": args.player,
-        "extra_args": passthrough,
-    }
-    candidate = humannet_spec(model, name=name, **settings)
+    settings = {"movetime_ms": movetime, "nodes": args.nodes, "extra_args": passthrough}
+    candidate = humannet_spec(model, name="HumanNet", **settings)
     if args.what == "ladder":
         summary = run_ladder(
             candidate,
@@ -438,7 +508,12 @@ def _evaluate(args: argparse.Namespace, cfg: Config, paths: Paths) -> int:
         elo = ev.match_elo if args.elo is None else args.elo
         opponent = bench_spec(paths, cfg.bench, movetime_ms=movetime, elo=elo or None)
     else:
-        opponent = humannet_spec(Path(args.opponent), name="HumanNet opponent", **settings)
+        extra = [*passthrough, *(x for o in args.opponent_set for x in ("--set", o))]
+        opponent = humannet_spec(
+            Path(args.opponent), name="HumanNet opponent", **{**settings, "extra_args": extra}
+        )
+    if args.tc is not None:
+        candidate.clock = opponent.clock = args.tc
     sprt = SPRT(**asdict(cfg.gate.sprt)) if args.sprt else None
     match = run_match(
         candidate,
@@ -499,6 +574,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print()
         for summary in summaries:
             print(summary.describe())
+    elif args.command == "book":
+        return _book(cfg, paths, args)
     elif args.command == "prep":
         from humannet.prep.shards import run_prep
 
@@ -572,6 +649,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(f"wrote {result.path}\n{result.describe()}")
         return 0 if result.ok else 1
+    elif args.command == "label":
+        from humannet.prep.sflabel import run_label
+
+        _setup_logging(paths)
+        run_label(
+            paths,
+            dict(cfg.data.source_weights),
+            positions=args.positions,
+            nodes=args.nodes,
+            workers=args.workers,
+            seed=cfg.seed,
+            stockfish=args.stockfish,
+            policy=args.policy,
+            chunk_positions=args.chunk_positions,
+            out_dir=args.out,
+            log_fn=logging.getLogger("humannet.label").info,
+        )
     elif args.command == "verify-players":
         _setup_logging(paths)
         return _verify_players(paths)

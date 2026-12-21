@@ -138,10 +138,25 @@ def test_skip_plies_drops_opening_positions(prepped: Paths) -> None:
     options = SampleOptions(skip_plies=10)
     source = train_sources(prepped)["lichess_top"]
     stream = _Stream(source, 7, 0, 1, np.random.default_rng(0), options)
-    records, _ = stream.take(source.positions)
+    records, _, _ = stream.take(source.positions)
     assert records["ply"].min() >= 10
     sample = fixed_sample(train_sources(prepped), 200, 1, options)
     assert sample.records["ply"].min() >= 10
+
+
+def test_min_rating_keeps_only_stronger_movers(prepped: Paths) -> None:
+    source = train_sources(prepped)["lichess_top"]
+    everything = _Stream(source, 7, 0, 1, np.random.default_rng(0), SampleOptions())
+    ratings = everything.take(source.positions)[0]["rating"]
+    known = np.unique(ratings[ratings > 0])
+    assert len(known) > 1, "corpus needs movers of several ratings"
+    cut = int(known[len(known) // 2]) * 100
+    options = SampleOptions(min_rating=cut)
+    stream = _Stream(source, 7, 0, 1, np.random.default_rng(0), options)
+    kept = stream.take(source.positions)[0]["rating"]
+    assert ((kept == 0) | (kept >= cut // 100)).all()
+    sample = fixed_sample(train_sources(prepped), 200, 1, options)
+    assert (sample.records["rating"] < cut // 100).any()  # fixed samples are not filtered
 
 
 def test_decided_positions_get_the_configured_weight() -> None:

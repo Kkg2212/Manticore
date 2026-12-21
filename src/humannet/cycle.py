@@ -26,14 +26,14 @@ import shutil
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import torch
 
-from humannet.config import Config, load_players
+from humannet.config import Config, config_for_model, load_players
 from humannet.paths import Paths
 from humannet.registry import (
     CYCLE_PREFIX,
@@ -74,23 +74,6 @@ def cycle_lock(paths: Paths) -> Iterator[bool]:
             fcntl.flock(fh, fcntl.LOCK_UN)
     finally:
         fh.close()
-
-
-def config_for_model(cfg: Config, shape: Mapping[str, Any]) -> Config:
-    """``cfg`` with the network shape of an existing checkpoint, so fine-tuning it works
-    whatever the model section of the config says now."""
-    model = replace(
-        cfg.model,
-        blocks=shape["blocks"],
-        filters=shape["filters"],
-        se=shape["se"],
-        se_ratio=shape["se_ratio"],
-        player_embed_dim=shape["player_embed_dim"],
-        num_players=shape["num_players"],
-        rating_conditioning=shape["rating_conditioning"],
-    )
-    data = replace(cfg.data, history_plies=shape["history_plies"])
-    return replace(cfg, model=model, data=data)
 
 
 def promote_model(

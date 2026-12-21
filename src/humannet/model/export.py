@@ -15,6 +15,7 @@ import random
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import chess
 import numpy as np
@@ -48,8 +49,8 @@ def input_names(model: HumanNet) -> list[str]:
     return ["planes", "player"] + (["rating"] if model.shape.rating_conditioning else [])
 
 
-def export_onnx(model: HumanNet, path: Path, opset: int = OPSET) -> Path:
-    """Write ``model`` to ``path`` as ONNX (float32, run on the CPU)."""
+def export_onnx(model: HumanNet, path: Path | BinaryIO, opset: int = OPSET) -> Path | BinaryIO:
+    """Write ``model`` as ONNX (float32, traced on the CPU) to a file or a binary buffer."""
     cpu = HumanNet(model.shape)
     cpu.load_state_dict({k: v.detach().float().cpu() for k, v in model.state_dict().items()})
     graph = _Graph(cpu.eval())
@@ -59,8 +60,11 @@ def export_onnx(model: HumanNet, path: Path, opset: int = OPSET) -> Path:
         torch.zeros(2, dtype=torch.long),
     ) + ((torch.zeros(2, dtype=torch.long),) if cpu.shape.rating_conditioning else ())
     batch = {0: "batch"}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.stem + ".tmp.onnx")
+    to_file = isinstance(path, Path)
+    target: str | BinaryIO = path  # type: ignore[assignment]
+    if to_file:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        target = str(path.with_name(path.stem + ".tmp.onnx"))
     with warnings.catch_warnings():
         # The TorchScript exporter is deprecated in favour of one that needs onnxscript; it
         # still handles this plain convolutional network exactly.
@@ -68,14 +72,15 @@ def export_onnx(model: HumanNet, path: Path, opset: int = OPSET) -> Path:
         torch.onnx.export(
             graph,
             example,
-            str(tmp),
+            target,
             input_names=names,
             output_names=["policy", "value"],
             dynamic_axes={name: batch for name in [*names, "policy", "value"]},
             opset_version=opset,
             dynamo=False,
         )
-    tmp.replace(path)
+    if to_file:
+        Path(target).replace(path)  # type: ignore[arg-type]
     return path
 
 

@@ -57,12 +57,15 @@ class EngineSpec:
     limit: chess.engine.Limit
     options: dict[str, Any] = field(default_factory=dict)
     cwd: str | None = None
+    clock: tuple[float, float] | None = None  # (base, increment) in seconds; beats limit
 
     def describe(self) -> str:
         parts = []
-        if self.limit.nodes is not None:
+        if self.clock is not None:
+            parts.append(f"clock {self.clock[0]:g}+{self.clock[1]:g}")
+        elif self.limit.nodes is not None:
             parts.append(f"nodes {self.limit.nodes}")
-        if self.limit.time is not None:
+        elif self.limit.time is not None:
             parts.append(f"movetime {round(self.limit.time * 1000)}ms")
         parts += [f"{k}={v}" for k, v in self.options.items() if k not in ("Threads", "Hash")]
         return ", ".join(parts)
@@ -74,23 +77,16 @@ def humannet_spec(
     name: str = "HumanNet",
     movetime_ms: int | None = None,
     nodes: int | None = None,
-    human: bool = False,
-    temperature: float = 0.0,
-    player: str = "generic",
     extra_args: Sequence[str] = (),
 ) -> EngineSpec:
-    """Our UCI engine in a subprocess. ``nodes`` (or HumanMode) beats ``movetime_ms``."""
-    if human:
-        limit = chess.engine.Limit(nodes=1)
-    elif nodes is not None:
+    """Our UCI engine in a subprocess. ``nodes`` beats ``movetime_ms``."""
+    if nodes is not None:
         limit = chess.engine.Limit(nodes=nodes)
     elif movetime_ms is not None:
         limit = chess.engine.Limit(time=movetime_ms / 1000)
     else:
-        raise ValueError("give movetime_ms, nodes or human=True")
-    options: dict[str, Any] = {"HumanMode": human, "Temperature": str(temperature)}
-    if player != "generic":
-        options["Player"] = player
+        raise ValueError("give movetime_ms or nodes")
+    options: dict[str, Any] = {}
     command = [sys.executable, "-m", "humannet.engine.uci", "--model", str(model), *extra_args]
     return EngineSpec(name, command, limit, options)
 
@@ -217,6 +213,25 @@ def _comment(score: chess.engine.PovScore | None, info: dict[str, Any], seconds:
     return f"{text} {seconds:.2f}s".strip()
 
 
+def _clock_limit(
+    spec: EngineSpec, clocks: dict[chess.Color, float | None], turn: chess.Color
+) -> chess.engine.Limit | None:
+    """The ``go wtime ... btime ...`` limit for an engine playing on a clock, else None.
+    An opponent without a clock is shown the mover's."""
+    if spec.clock is None:
+        return None
+    own = clocks[turn]
+    other = clocks[not turn]
+    inc = spec.clock[1]
+    white, black = (own, other) if turn == chess.WHITE else (other, own)
+    return chess.engine.Limit(
+        white_clock=white if white is not None else own,
+        black_clock=black if black is not None else own,
+        white_inc=inc,
+        black_inc=inc,
+    )
+
+
 def play_game(
     white: _Engine,
     black: _Engine,
@@ -233,6 +248,11 @@ def play_game(
     scores: list[int | None] = []
     engines = {chess.WHITE: white, chess.BLACK: black}
     marker = object()  # makes python-chess send ucinewgame once per game
+    # Seconds left on each side's clock, for engines playing with one (EngineSpec.clock).
+    clocks = {
+        colour: engine.spec.clock[0] if engine.spec.clock else None
+        for colour, engine in engines.items()
+    }
     started = time.monotonic()
     result = termination = reason = ""
     illegal = None
@@ -245,22 +265,33 @@ def play_game(
         mover = engines[board.turn]
         side = "White" if board.turn == chess.WHITE else "Black"
         loss = "0-1" if board.turn == chess.WHITE else "1-0"
+        limit = _clock_limit(mover.spec, clocks, board.turn) or mover.spec.limit
         t0 = time.monotonic()
         try:
             engine = mover.start()
-            played = engine.play(board, mover.spec.limit, info=chess.engine.INFO_SCORE, game=marker)
+            t0 = time.monotonic()  # starting the engine (loading its network) is free
+            played = engine.play(board, limit, info=chess.engine.INFO_SCORE, game=marker)
         except chess.engine.EngineTerminatedError:
             mover.discard()
             result, termination, reason = loss, "abandoned", f"{side} engine crashed"
             break
         except (TimeoutError, chess.engine.EngineError) as exc:
             mover.discard()
-            infraction = isinstance(exc, chess.engine.EngineError)
+            seconds = time.monotonic() - t0
+            flagged = clocks[board.turn] is not None and seconds > clocks[board.turn]
+            infraction = isinstance(exc, chess.engine.EngineError) and not flagged
             termination = "rules infraction" if infraction else "time forfeit"
             result, reason = loss, f"{side} engine: {exc}"
             illegal = mover.spec.name if infraction else None
             break
         seconds = time.monotonic() - t0
+        if mover.spec.clock is not None:
+            left = clocks[board.turn] - seconds  # type: ignore[operator]
+            if left < 0:
+                result, termination = loss, "time forfeit"
+                reason = f"{side} lost on time ({seconds:.2f}s for the move)"
+                break
+            clocks[board.turn] = left + mover.spec.clock[1]
         move = played.move
         if move is None or move not in board.legal_moves:
             result, termination = loss, "rules infraction"

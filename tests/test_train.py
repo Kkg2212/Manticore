@@ -175,3 +175,11 @@ def test_finetune_needs_a_matching_network(prepped: Paths) -> None:
     other = save_tiny_model(prepped.root / "wide.pt", filters=24)
     with pytest.raises(ValueError, match="different network shape"):
         train(cfg, prepped, mode="finetune", run_id="ft-bad", steps=1, init=other)
+
+
+def test_finetune_default_inherits_promoted_model_shape(prepped: Paths) -> None:
+    cfg = load_config(paths=prepped, overrides=TINY)
+    save_tiny_model(prepped.best_model, filters=24)
+    result = train(cfg, prepped, mode="finetune", run_id="implicit-parent", steps=1)
+    payload = torch.load(result.checkpoint_dir / "best.pt", weights_only=True)
+    assert payload["shape"]["filters"] == payload["config"]["model"]["filters"] == 24

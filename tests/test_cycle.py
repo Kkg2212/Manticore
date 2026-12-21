@@ -13,6 +13,7 @@ from humannet.config import load_config
 from humannet.cycle import (
     CycleResult,
     baseline_window,
+    config_for_model,
     cycle_lock,
     describe,
     ingest_sources,
@@ -227,3 +228,14 @@ def test_summary_paragraph() -> None:
     assert "Fine-tuned for 2,605 steps with 30% new data (best val top-1 0.5510)." in text
     assert "The gate failed: SPRT inconclusive after 600 games." in text
     assert text.endswith("The current best stays. Took 10 min.")
+
+
+def test_cycle_preserves_optional_checkpoint_heads() -> None:
+    from dataclasses import asdict
+
+    from humannet.model.net import NetShape
+
+    cfg = load_config()
+    shape = NetShape(value_rating_diff=True, moves_left_head=True, reply_head=True)
+    tuned = config_for_model(cfg, asdict(shape))
+    assert NetShape.from_config(tuned.model, tuned.data.history_plies) == shape

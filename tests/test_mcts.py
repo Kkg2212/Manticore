@@ -1,7 +1,8 @@
-"""PUCT search: legal moves, mates, game ends, tree reuse, caching, players, sampling."""
+"""PUCT search: legal moves, mates, game ends, tree reuse, caching and time limits."""
 
 from __future__ import annotations
 
+import math
 import random
 import threading
 import time
@@ -11,14 +12,12 @@ import numpy as np
 import pytest
 import torch
 
-from humannet.engine.evaluator import Evaluator
+from humannet.engine.evaluator import Evaluation, Evaluator
 from humannet.engine.mcts import (
     MCTS,
     Node,
     SearchLimits,
     legal_moves,
-    pick_move,
-    policy_choice,
     terminal_value,
     wdl_from_q,
     wdl_permille,
@@ -137,12 +136,36 @@ def test_tree_is_reused_for_the_next_move(evaluator) -> None:
     assert other.tree_reused == 0
 
 
-def test_player_change_resets_the_tree(evaluator) -> None:
-    mcts = MCTS(evaluator, batch=8)
+def test_policy_temperature_reshapes_the_priors(evaluator) -> None:
     board = chess.Board()
-    mcts.search(board, SearchLimits(nodes=50))
-    mcts.player = 1
-    assert mcts.search(board, SearchLimits(nodes=60)).tree_reused == 0
+    raw = MCTS(evaluator, batch=8)
+    raw.search(board, SearchLimits(nodes=1))
+    p = raw.root.P
+    for t in (0.5, 1.6):
+        mcts = MCTS(evaluator, batch=8, policy_temperature=t)
+        mcts.search(board, SearchLimits(nodes=1))
+        want = p ** (1 / t) / (p ** (1 / t)).sum()
+        assert np.allclose(mcts.root.P, want)
+        assert mcts.root.P.sum() == pytest.approx(1.0)
+    hot = MCTS(evaluator, batch=8, policy_temperature=2.0)
+    hot.search(board, SearchLimits(nodes=1))
+    assert hot.root.P.max() < p.max()  # flatter
+    # children get the same treatment, and the search still plays legal moves
+    result = hot.search(board, SearchLimits(nodes=200))
+    assert result.best is not None and result.best.move in board.legal_moves
+    check_tree(hot.root)
+
+
+def test_c_puct_grows_with_visits(evaluator) -> None:
+    flat = MCTS(evaluator, batch=8, c_puct=1.5)
+    assert flat.exploration(0) == flat.exploration(10**6) == 1.5
+    growing = MCTS(evaluator, batch=8, c_puct=1.5, c_puct_factor=2.0, c_puct_base=100.0)
+    assert growing.exploration(0) == pytest.approx(1.5)
+    assert growing.exploration(100) == pytest.approx(1.5 + 2.0 * math.log(2.0))
+    assert growing.exploration(1000) > growing.exploration(100)
+    result = growing.search(chess.Board(), SearchLimits(nodes=200))
+    assert result.best is not None
+    check_tree(growing.root)
 
 
 def test_transpositions_share_cached_evaluations(evaluator) -> None:
@@ -157,21 +180,6 @@ def test_transpositions_share_cached_evaluations(evaluator) -> None:
     assert second is first
     assert (evaluator.hits, evaluator.misses) == (1, 1)
     assert evaluator.key(a, 0) != evaluator.key(a, 1)
-
-
-def test_player_id_only_on_the_engines_side(evaluator, monkeypatch) -> None:
-    seen: list[tuple[int, bool]] = []
-    original = evaluator.evaluate_planes
-
-    def spy(planes, players, turns, moves, keys=None):
-        seen.extend(zip(players, turns, strict=True))
-        return original(planes, players, turns, moves, keys)
-
-    monkeypatch.setattr(evaluator, "evaluate_planes", spy)
-    evaluator.clear()
-    MCTS(evaluator, batch=8, player=3).search(chess.Board(), SearchLimits(nodes=120))
-    assert {p for p, turn in seen if turn == chess.WHITE} == {3}
-    assert {p for p, turn in seen if turn == chess.BLACK} == {0}
 
 
 def test_values_come_from_the_generic_player(evaluator) -> None:
@@ -227,27 +235,36 @@ def test_time_limit_and_searchmoves(evaluator) -> None:
     assert [line.move.uci() for line in result.lines] == ["a2a3"]
 
 
-def test_pick_move_and_policy_sampling(evaluator) -> None:
-    board = chess.Board()
-    result = MCTS(evaluator, batch=8).search(board, SearchLimits(nodes=200))
-    rng = random.Random(1)
-    assert pick_move(result, 0.0, rng) is result.lines[0]
-    sampled = {pick_move(result, 2.0, rng).move for _ in range(200)}
-    assert len(sampled) > 1 and sampled <= {line.move for line in result.lines if line.visits}
+def _root(visits: list[float], values: list[float]) -> Node:
+    moves = list(chess.Board().legal_moves)[: len(visits)]
+    k = len(moves)
+    node = Node(moves, Evaluation(np.full(k, 1 / k, dtype=np.float32), np.array([0.3, 0.4, 0.3])))
+    node.N = np.array(visits, dtype=np.float64)
+    node.W = np.array(values, dtype=np.float64)
+    return node
 
-    greedy = policy_choice(evaluator, board, 0, 0.0, rng)
-    assert greedy is not None
-    assert greedy.move == greedy.moves[int(np.argmax(greedy.priors))]
-    counts: dict[chess.Move, int] = {}
-    for _ in range(3000):
-        move = policy_choice(evaluator, board, 0, 1.0, rng).move
-        counts[move] = counts.get(move, 0) + 1
-    expected = dict(zip(greedy.moves, greedy.priors.tolist(), strict=True))
-    for move, n in counts.items():
-        assert abs(n / 3000 - expected[move]) < 0.03
-    assert (
-        policy_choice(evaluator, chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), 0, 1, rng) is None
-    )
+
+def test_unsettled_root() -> None:
+    assert MCTS.unsettled(_root([10, 7, 0], [1, 1, 0]))  # a close race in visits
+    assert MCTS.unsettled(_root([10, 3, 0], [1, 0.6, 0]))  # the runner-up averages better
+    assert not MCTS.unsettled(_root([10, 2, 0], [5, 1, 0]))
+    assert not MCTS.unsettled(_root([10, 0, 0], [5, 0, 0]))
+    assert not MCTS.unsettled(_root([10, 7, 0], [1, 1, 0]), np.array([True, False, True]))
+
+
+@pytest.mark.parametrize("unsettled", [False, True])
+def test_soft_deadline_runs_on_while_unsettled(evaluator, monkeypatch, unsettled: bool) -> None:
+    monkeypatch.setattr(MCTS, "unsettled", staticmethod(lambda root, mask=None: unsettled))
+    monkeypatch.setattr(MCTS, "_decided", lambda *args: False)
+    started = time.monotonic()
+    limits = SearchLimits(deadline=started + 0.1, hard_deadline=started + 0.6)
+    result = MCTS(evaluator, batch=8).search(chess.Board(), limits)
+    elapsed = time.monotonic() - started
+    assert result.best is not None
+    if unsettled:
+        assert 0.5 <= elapsed < 1.5  # ran to the hard deadline, not past it
+    else:
+        assert elapsed < 0.4  # stopped at the soft one
 
 
 def test_score_conversions() -> None:
@@ -259,3 +276,79 @@ def test_score_conversions() -> None:
     assert wdl_from_q(0.2, 0.4) == pytest.approx((0.4, 0.4, 0.2))
     for wdl in [(0.3333, 0.3333, 0.3334), (1.0, 0.0, 0.0), (0.0005, 0.999, 0.0005)]:
         assert sum(wdl_permille(wdl)) == 1000
+
+
+class _Pipelined(Evaluator):
+    """A CPU evaluator that makes the search keep a batch in flight, as with CoreML."""
+
+    @property
+    def overlaps(self) -> bool:
+        return True
+
+
+@pytest.fixture(scope="module")
+def pipelined(tiny_model_path) -> Evaluator:
+    model, _ = load_model(tiny_model_path)
+    return _Pipelined(model, "cpu", batch_size=8, cache_size=10_000)
+
+
+def test_pipelined_search_keeps_the_tree_consistent(pipelined, random_positions) -> None:
+    mcts = MCTS(pipelined, batch=8)
+    boards = [b for b in random.Random(3).sample(random_positions, 40) if not b.is_game_over()]
+    for board in boards[:20]:
+        mcts.reset()
+        result = mcts.search(board, SearchLimits(nodes=64))
+        assert result.best is not None and result.best.move in board.legal_moves
+        assert result.nodes <= 64
+        check_tree(mcts.root)
+    deadline = SearchLimits(deadline=time.monotonic() + 0.3)
+    mcts.reset()
+    result = mcts.search(chess.Board(), deadline)
+    assert result.best is not None
+    check_tree(mcts.root)
+
+
+@pytest.mark.parametrize(("fen", "mate"), MATE_IN_ONE)
+def test_pipelined_search_finds_mate_in_one(pipelined, fen: str, mate: str) -> None:
+    mcts = MCTS(pipelined, batch=16)
+    board = chess.Board(fen)
+    result = mcts.search(board, SearchLimits(nodes=600))
+    board.push(result.best.move)
+    assert board.is_checkmate() and result.best.mate == 1
+
+
+def test_folded_batch_norm_matches_the_network(evaluator) -> None:
+    import copy
+
+    from humannet.engine.evaluator import fold_batch_norm
+
+    model = copy.deepcopy(evaluator.model)
+    for module in model.modules():
+        if isinstance(module, torch.nn.BatchNorm2d):
+            module.running_mean.uniform_(-0.5, 0.5)
+            module.running_var.uniform_(0.5, 2.0)
+    planes = torch.from_numpy(np.stack([evaluator.planes(chess.Board())] * 3))
+    players = torch.tensor([0, 1, 2])
+    with torch.no_grad():
+        ref = model(planes, players)
+        out = fold_batch_norm(model)(planes, players)
+    for a, b in zip(ref, out, strict=True):
+        assert torch.allclose(a, b, atol=1e-4)
+
+
+@pytest.mark.skipif(
+    not __import__("humannet.engine.evaluator", fromlist=["x"]).coreml_available(),
+    reason="ONNX Runtime has no CoreML provider here",
+)
+def test_coreml_backend_matches_torch(tiny_model_path) -> None:
+    model, _ = load_model(tiny_model_path)
+    torch_eval = Evaluator(model, "cpu", batch_size=8, backend="torch")
+    coreml = Evaluator(model, "cpu", batch_size=8, backend="coreml")
+    assert coreml.overlaps and not torch_eval.overlaps
+    boards = [chess.Board(), chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")]
+    planes = np.stack([torch_eval.planes(b) for b in boards])
+    a, b = torch_eval.run(planes, [0, 1]), coreml.run(planes, [0, 1])
+    assert np.abs(a[0] - b[0]).max() < 1e-3 and np.abs(a[1] - b[1]).max() < 1e-4
+    result = MCTS(coreml, batch=8).search(chess.Board(), SearchLimits(nodes=80))
+    assert result.best.move in chess.Board().legal_moves
+    coreml.close()

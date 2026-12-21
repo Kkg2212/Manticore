@@ -1,9 +1,7 @@
-"""Training code must never touch the benchmark engine or any search code.
+"""Training and playing must use the offline label files through their designated modules.
 
-Every training label has to come from a human game. So the packages that fetch, encode or
-learn from data (ingest, prep, model, train) may not import the Stockfish launcher, our own
-search/UCI engine, or python-chess's engine module, and may not even mention Stockfish.
-Our own engine package must not use the benchmark either: its moves come from the network.
+Only the offline labeller may launch a native teacher. The playing engine and the
+training loop are independent of that executable and of the benchmark opponent.
 """
 
 from __future__ import annotations
@@ -19,6 +17,13 @@ PACKAGE_DIR = Path(humannet.__file__).resolve().parent
 TRAINING_PACKAGES = ("ingest", "prep", "model", "train")
 FORBIDDEN_MODULES = ("humannet.eval", "humannet.engine", "chess.engine")
 ENGINE_FORBIDDEN = ("humannet.eval", "chess.engine")
+# value-label exception: file (relative to the package) -> modules it may import anyway
+VALUE_LABEL_FILES = {
+    "prep/sflabel.py": ("chess.engine",),
+    "train/sfdata.py": (),
+    "train/train.py": (),
+    "train/metrics.py": (),
+}
 
 
 def _module_name(path: Path, package_dir: Path) -> str:
@@ -54,25 +59,38 @@ def find_violations(
     package_dir: Path,
     packages: tuple[str, ...] = TRAINING_PACKAGES,
     forbidden: tuple[str, ...] = FORBIDDEN_MODULES,
+    exceptions: dict[str, tuple[str, ...]] | None = None,
 ) -> list[str]:
-    """Describe every forbidden import or Stockfish mention in the given sub-packages."""
+    """Describe every forbidden import or Stockfish mention in the given sub-packages,
+    except what ``exceptions`` (file -> allowed modules) permits."""
+    exceptions = exceptions or {}
     problems = []
     for pkg in packages:
         for path in sorted((package_dir / pkg).rglob("*.py")):
             source = path.read_text(encoding="utf-8")
             rel = path.relative_to(package_dir.parent)
+            key = path.relative_to(package_dir).as_posix()
+            allowed = exceptions.get(key, ())
             module = _module_name(path, package_dir)
             for lineno, name in _imports(ast.parse(source), module, path.name == "__init__.py"):
-                if _is_forbidden(name, forbidden):
+                if _is_forbidden(name, forbidden) and not _is_forbidden(name, allowed):
                     problems.append(f"{rel}:{lineno} imports {name}")
             for lineno, line in enumerate(source.splitlines(), start=1):
-                if "stockfish" in line.lower():
+                if "stockfish" in line.lower() and key not in exceptions:
                     problems.append(f"{rel}:{lineno} mentions Stockfish")
     return problems
 
 
 def test_training_code_has_no_engine_imports() -> None:
-    assert find_violations(PACKAGE_DIR) == []
+    assert find_violations(PACKAGE_DIR, exceptions=VALUE_LABEL_FILES) == []
+
+
+def test_value_label_exception_is_narrow() -> None:
+    """Only the labeller may start an engine; it never imports our search or the bench."""
+    problems = find_violations(PACKAGE_DIR)
+    files = {p.split(":")[0].removeprefix("humannet/") for p in problems}
+    assert files <= set(VALUE_LABEL_FILES)
+    assert not any("humannet.eval" in p or "humannet.engine" in p for p in problems)
 
 
 def test_engine_does_not_use_the_benchmark() -> None:

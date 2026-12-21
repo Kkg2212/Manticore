@@ -82,6 +82,11 @@ class Paths:
         return self.root / "data"
 
     @property
+    def syzygy(self) -> Path:
+        """Syzygy endgame tablebases (``search.syzygy_path: auto``)."""
+        return self.data / "syzygy"
+
+    @property
     def raw(self) -> Path:
         return self.data / "raw"
 
@@ -126,6 +131,11 @@ class Paths:
     def best_model(self) -> Path:
         """The promoted model the engine plays with by default."""
         return self.best / "model.pt"
+
+    @property
+    def book(self) -> Path:
+        """Opening book built from the train shards (``humannet book build``)."""
+        return self.models / "book.npz"
 
     @property
     def versions(self) -> Path:

@@ -15,6 +15,8 @@ data:
   source_weights: {lichess_dump: 0.15, lichess_top: 0.05, elite: 0.10, local_otb: 0.25, local_online: 0.45}
   min_split_games: 200  # a test/val split smaller than this takes in the next older month
   skip_plies: 0         # skip the first N plies of every game
+  min_train_rating: 0   # training batches skip moves by players rated below this (0 = all);
+                        # validation and test sets are unchanged
   decided_weight: 1.0   # loss weight once one side is decided_material points ahead (1.0 = off)
   decided_material: 5
   prep_workers: 0       # processes for `humannet prep`, 0 = auto
@@ -47,7 +49,17 @@ ingest:
     min_interval_s: 0.0   # extra gap between requests
 
 # num_players is the embedding table size; it must stay above every index in players.yaml
-model: {blocks: 10, filters: 128, se: true, se_ratio: 4, player_embed_dim: 32, num_players: 16, rating_conditioning: false}
+model:
+  blocks: 10
+  filters: 128
+  se: true
+  se_ratio: 4
+  player_embed_dim: 32
+  num_players: 16
+  rating_conditioning: false
+  value_rating_diff: false  # value head sees mover-minus-opponent rating; play asks for even
+  moves_left_head: false    # auxiliary head: plies left in the game
+  reply_head: false         # auxiliary head: the opponent's next move
 
 train:
   batch_size: 512
@@ -67,15 +79,43 @@ train:
   val_positions: 20000  # validation positions per source
   player_dropout: 0.1   # chance the player id is replaced by 0 (generic)
   keep_checkpoints: 3   # latest step checkpoints kept per run, besides best.pt
+  moves_left_weight: 0.1    # loss weight of the moves-left head (Huber on plies / 20)
+  reply_weight: 0.25        # loss weight of the reply head
+  rating_diff_dropout: 0.2  # chance the value head is not told the rating difference
+  policy_result_weights: [1.0, 1.0, 1.0]  # policy-loss weight by the mover's result: loss, draw, win
+  # Stockfish value labels from `humannet label` (e.g. data/sflabels); "" = off. When set,
+  # batches come from the labelled positions: the value target mixes Stockfish's WDL
+  # (sf_value_mix) with the game result. Set sf_policy_mix for chunks made with --policy.
+  sf_labels: ""
+  sf_value_mix: 0.8
+  sf_policy_mix: 0.0        # share of the policy target assigned to the teacher move
+  sf_holdout_chunks: 1      # last label chunks kept out of training, for validation
+  sf_val_positions: 20000
 
 search:
-  nodes: 400
-  c_puct: 2.0
+  nodes: 400             # a bare `go`, and each move once nearly out of time
+  c_puct: 1.2
   fpu_reduction: 0.25
-  batch: 32               # leaves evaluated together
+  c_puct_factor: 0.0      # c grows as c_puct + factor * ln((N + c_puct_base) / c_puct_base); 0 = fixed
+  c_puct_base: 19652
+  policy_temperature: 1.6 # search priors ~ policy ** (1/T); >1 widens the search, 1 = as trained
+  batch: 16               # leaves evaluated together (16 beat 32 by 26 Elo at 200 ms)
   cache_size: 200000      # network evaluations kept (transposition cache)
   max_tree_nodes: 1000000 # the search stops growing the tree here (about 1.5 GB)
   move_overhead_ms: 30    # time held back per move for GUI/network lag
+  backend: auto           # network runtime for play: coreml (Apple GPU via ONNX Runtime),
+                          # torch, or auto = coreml on Apple silicon, torch elsewhere
+  precision: fp16         # coreml only: fp16 runs on the Neural Engine (about 3x faster,
+                          # logits within a few hundredths); fp32 = exact, on the GPU
+  draw_score: 0.15        # contempt: a drawn game end costs the root side up to this much
+                          # (scaled by how much better it stands); 0 = draws at face value
+  twofold_draw: true      # a repetition of a position seen since the root counts as a draw
+  syzygy_path: auto       # Syzygy tablebase folder: auto = data/syzygy, "" = none, or a path
+                          # (relative to the project)
+  native: true            # walk the tree in C (engine/hnsearch.c, compiled on first use);
+                          # false = the pure-Python search
+  time_scale: 2.5         # with a clock: multiplies the normal thinking time per move (2.5 beat 1.6 by +23 Elo, 1.6 beat 1.0 by +14, at 10+0.1)
+  time_hard_factor: 4.0   # an unsettled search may run on to this many times that
 
 cycle:
   min_new_positions: 200000  # new training positions needed before a fine-tune
@@ -90,7 +130,7 @@ cycle:
 
 gate:
   max_regression_pp: 0.3     # largest top-1 drop allowed on any source's test set
-  sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600}
+  sprt: {elo0: 0, elo1: 10, alpha: 0.05, beta: 0.05, max_games: 600, min_games: 40}
   movetime_ms: 200
   max_positions: 0           # test positions per source for the move-match check, 0 = all
   smoke_positions: 30        # random positions the legality smoke test searches
@@ -116,5 +156,16 @@ eval:
   draw_plies: 12          # ... for this many plies, once draw_min_ply plies are played
   draw_min_ply: 80
 
-# Stockfish WASM in bench/, benchmark opponent only. Never used for training data.
+# Stockfish WASM in bench/, benchmark opponent. (Value labels use native Stockfish: humannet label.)
 bench: {node: node, threads: 1, hash_mb: 16}
+
+# Opening book from the train shards' first max_ply plies (`humannet book build`). Moves are
+# ranked by points scored minus what the players' ratings predicted, shrunk by prior_games.
+book:
+  max_ply: 24           # plies counted, and the last ply the book answers
+  min_games: 50         # games through a position before the book answers there
+  min_move_games: 20    # games a move needs to be a candidate ...
+  min_share: 0.05       # ... and this share of the position's games
+  prior_games: 100      # imaginary games at par that every move's excess score is shrunk by
+  margin: 0.0           # > 0: pick among moves this close to the best, weighted by games
+  min_rating: 0         # count only moves by players rated at least this (0 = all)

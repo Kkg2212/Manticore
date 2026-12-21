@@ -108,7 +108,7 @@ def test_429_waits_at_least_a_minute_then_retries() -> None:
     assert client.get_json("https://lichess.org/api/thing") == {"ok": True}
     assert len(calls) == 2
     assert max(clock.sleeps) >= 60
-    assert client.limiter.current_backoff == 60  # reset once a request succeeded
+    assert client.limiter._backoff == 60  # reset once a request succeeded
 
 
 def test_repeated_429s_back_off_exponentially() -> None:

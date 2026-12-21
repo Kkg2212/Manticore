@@ -70,6 +70,7 @@ class DataConfig:
     )
     min_split_games: int = _bounded(200, ge=0)
     skip_plies: int = _bounded(0, ge=0)
+    min_train_rating: int = _bounded(0, ge=0)
     decided_weight: float = _bounded(1.0, ge=0)
     decided_material: int = _bounded(5, ge=1)
     prep_workers: int = _bounded(0, ge=0)
@@ -154,6 +155,9 @@ class ModelConfig:
     player_embed_dim: int = _bounded(32, ge=1)
     num_players: int = _bounded(16, ge=1, le=65536)
     rating_conditioning: bool = False
+    value_rating_diff: bool = False
+    moves_left_head: bool = False
+    reply_head: bool = False
 
 
 @dataclass
@@ -175,17 +179,50 @@ class TrainConfig:
     val_positions: int = _bounded(20_000, ge=1)
     player_dropout: float = _bounded(0.1, ge=0, le=1)
     keep_checkpoints: int = _bounded(3, ge=1)
+    moves_left_weight: float = _bounded(0.1, ge=0)  # used when model.moves_left_head
+    reply_weight: float = _bounded(0.25, ge=0)  # used when model.reply_head
+    rating_diff_dropout: float = _bounded(0.2, ge=0, le=1)  # used when model.value_rating_diff
+    # extra policy-loss weight for moves from lost, drawn and won games (mover's view)
+    policy_result_weights: list[float] = field(default_factory=lambda: [1.0, 1.0, 1.0])
+    # Stockfish value labels (`humannet label`): a directory under the project, "" = off.
+    # When set, training batches come from the labelled positions instead of the shards.
+    sf_labels: str = ""
+    sf_value_mix: float = _bounded(0.8, ge=0, le=1)  # share of Stockfish WDL in the target
+    sf_policy_mix: float = _bounded(0.0, ge=0, le=1)  # teacher share of move target
+    sf_holdout_chunks: int = _bounded(1, ge=1)  # label chunks kept out for validation
+    sf_val_positions: int = _bounded(20_000, ge=1)
+
+    def validate(self) -> None:
+        if self.sf_policy_mix and not self.sf_labels:
+            raise ConfigError("train.sf_policy_mix requires train.sf_labels from label --policy")
+        w = self.policy_result_weights
+        if len(w) != 3 or min(w) < 0 or max(w) <= 0:
+            raise ConfigError(
+                "train.policy_result_weights must be three non-negative weights (loss, draw, "
+                "win), not all zero"
+            )
 
 
 @dataclass
 class SearchConfig:
     nodes: int = _bounded(400, ge=1)
-    c_puct: float = _bounded(2.0, gt=0)
+    c_puct: float = _bounded(1.2, gt=0)
     fpu_reduction: float = _bounded(0.25, ge=0)
-    batch: int = _bounded(32, ge=1)
+    c_puct_base: float = _bounded(19652.0, gt=0)
+    c_puct_factor: float = _bounded(0.0, ge=0)
+    policy_temperature: float = _bounded(1.6, gt=0)
+    batch: int = _bounded(16, ge=1)
     cache_size: int = _bounded(200_000, ge=0)
     max_tree_nodes: int = _bounded(1_000_000, ge=1)
     move_overhead_ms: int = _bounded(30, ge=0)
+    backend: Literal["auto", "torch", "coreml"] = "auto"
+    precision: Literal["fp16", "fp32"] = "fp16"
+    draw_score: float = _bounded(0.15, ge=0, le=1)
+    twofold_draw: bool = True
+    syzygy_path: str = "auto"
+    native: bool = True
+    time_scale: float = _bounded(2.5, gt=0)
+    time_hard_factor: float = _bounded(4.0, ge=1)
 
 
 CYCLE_SOURCES = frozenset({"chesscom", "lichess_elite", "lichess_top", "lichess_dump", "local"})
@@ -221,6 +258,7 @@ class SPRTConfig:
     alpha: float = _bounded(0.05, gt=0, lt=0.5)
     beta: float = _bounded(0.05, gt=0, lt=0.5)
     max_games: int = _bounded(600, ge=1)
+    min_games: int = _bounded(40, ge=0)
 
     def validate(self) -> None:
         if self.elo1 <= self.elo0:
@@ -279,6 +317,19 @@ class BenchConfig:
 
 
 @dataclass
+class BookConfig:
+    """Opening book built from the train shards (see :mod:`humannet.engine.book`)."""
+
+    max_ply: int = _bounded(24, ge=1)
+    min_games: int = _bounded(50, ge=1)
+    min_move_games: int = _bounded(20, ge=1)
+    min_share: float = _bounded(0.05, ge=0, le=1)
+    prior_games: float = _bounded(100.0, ge=0)
+    margin: float = _bounded(0.0, ge=0)
+    min_rating: int = _bounded(0, ge=0)
+
+
+@dataclass
 class Config:
     seed: int = _bounded(1234, ge=0)
     device: Literal["auto", "mps", "cuda", "cpu"] = "auto"
@@ -291,6 +342,14 @@ class Config:
     gate: GateConfig = field(default_factory=GateConfig)
     eval: EvalConfig = field(default_factory=EvalConfig)
     bench: BenchConfig = field(default_factory=BenchConfig)
+    book: BookConfig = field(default_factory=BookConfig)
+
+
+def config_for_model(cfg: Config, shape: Mapping[str, Any]) -> Config:
+    """Use a saved network's architecture and preserve the requested training settings."""
+    model = build(ModelConfig, {k: v for k, v in shape.items() if k != "history_plies"})
+    data = dataclasses.replace(cfg.data, history_plies=shape["history_plies"])
+    return dataclasses.replace(cfg, model=model, data=data)
 
 
 def load_config(

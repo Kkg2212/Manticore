@@ -31,7 +31,15 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from humannet.config import Config, build, config_hash, dump_yaml, resolve_device, to_dict
+from humannet.config import (
+    Config,
+    build,
+    config_for_model,
+    config_hash,
+    dump_yaml,
+    resolve_device,
+    to_dict,
+)
 from humannet.model.checkpoint import load_checkpoint, load_model
 from humannet.model.net import HumanNet, NetShape, count_parameters
 from humannet.paths import Paths
@@ -45,6 +53,7 @@ from humannet.prep.dataset import (
 from humannet.prep.shards import SOURCE_IDS, manifest_entries, manifest_hash
 from humannet.train.metrics import MetricsLog, compute_losses, policy_nll, topk_correct
 from humannet.train.replay import ReplayPlan, plan_from_payload
+from humannet.train.sfdata import LabelDataset, holdout_batches, load_label_chunk, split_chunks
 
 log = logging.getLogger(__name__)
 
@@ -82,9 +91,12 @@ def sample_options(cfg: Config, train: bool) -> SampleOptions:
     return SampleOptions(
         history_plies=cfg.data.history_plies,
         skip_plies=cfg.data.skip_plies,
+        min_rating=cfg.data.min_train_rating if train else 0,
         decided_weight=cfg.data.decided_weight if train else 1.0,
         decided_material=cfg.data.decided_material,
         player_dropout=cfg.train.player_dropout if train else 0.0,
+        rating_diff_dropout=cfg.train.rating_diff_dropout if train else 0.0,
+        policy_result_weights=tuple(cfg.train.policy_result_weights) if train else (1.0,) * 3,
     )
 
 
@@ -145,11 +157,14 @@ class Trainer:
         use_amp = cfg.train.precision == "bf16" and device.type in ("mps", "cuda")
         self.amp_dtype = torch.bfloat16 if use_amp else None
 
-    def _forward(self, batch: Mapping[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    def _forward(
+        self, batch: Mapping[str, torch.Tensor], aux: bool = False
+    ) -> dict[str, torch.Tensor]:
+        args = (batch["planes"], batch["player"], batch["rating"], batch.get("rating_diff"))
         if self.amp_dtype is None:
-            return self.model(batch["planes"], batch["player"], batch["rating"])
+            return self.model.forward_all(*args, aux=aux)
         with torch.autocast(self.device.type, dtype=self.amp_dtype):
-            return self.model(batch["planes"], batch["player"], batch["rating"])
+            return self.model.forward_all(*args, aux=aux)
 
     def to_device(self, batch: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         return {k: v.to(self.device, non_blocking=True) for k, v in batch.items()}
@@ -177,13 +192,18 @@ class Trainer:
         for lo in range(0, n, self.micro_batch):
             part = {k: v[lo : lo + self.micro_batch] for k, v in batch.items()}
             share = part["weight"].sum() / total_weight
-            policy_logits, value_logits = self._forward(part)
+            out = self._forward(part, aux=True)
             losses = compute_losses(
-                policy_logits,
-                value_logits,
+                out["policy"],
+                out["value"],
                 part,
                 value_weight=self.cfg.train.value_weight,
                 smoothing=self.cfg.train.label_smoothing,
+                teacher_mix=self.cfg.train.sf_policy_mix,
+                moves_left=out.get("moves_left"),
+                reply=out.get("reply"),
+                moves_left_weight=self.cfg.train.moves_left_weight,
+                reply_weight=self.cfg.train.reply_weight,
             )
             (losses.total * share).backward()
             sums["loss"] += losses.total.detach() * share
@@ -202,7 +222,8 @@ class Trainer:
         per: dict[int, torch.Tensor] = {}
         for raw in batches:
             batch = self.to_device(raw)
-            policy_logits, value_logits = self._forward(batch)
+            out = self._forward(batch)
+            policy_logits, value_logits = out["policy"], out["value"]
             nll = policy_nll(policy_logits, batch["legal"], batch["move"])
             value = torch.nn.functional.cross_entropy(
                 value_logits.float(), 2 - batch["result"], reduction="none"
@@ -214,6 +235,37 @@ class Trainer:
                 rows = stats[batch["source"] == sid].sum(0)
                 per[sid] = per[sid] + rows if sid in per else rows
         return _summarise(per, self.cfg.train.value_weight)
+
+    @torch.no_grad()
+    def evaluate_sf(self, batches: Iterable[Mapping[str, torch.Tensor]]) -> dict[str, float]:
+        """Value head against Stockfish: soft cross-entropy and the mean squared error of
+        the expected score (win + draw / 2)."""
+        self.model.eval()
+        n = ce = se = 0.0
+        teacher_n = teacher_ce = teacher_correct = 0.0
+        for raw in batches:
+            batch = self.to_device(raw)
+            outputs = self._forward(batch)
+            if "teacher_move" in batch:
+                moves = batch["teacher_move"]
+                logits, legal = outputs["policy"], batch["legal"]
+                teacher_ce += float(policy_nll(logits, legal, moves).sum())
+                teacher_correct += float(topk_correct(logits, legal, moves, 1).sum())
+                teacher_n += len(moves)
+            logv = torch.log_softmax(outputs["value"].float(), dim=1)
+            target = batch["value_soft"]
+            ce += float(-(target * logv).sum())
+            score = logv.exp() @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)
+            se += float(
+                ((score - target @ torch.tensor([1.0, 0.5, 0.0], device=logv.device)) ** 2).sum()
+            )
+            n += len(target)
+        result = {"sf_value_ce": ce / max(n, 1.0), "sf_score_mse": se / max(n, 1.0)}
+        if teacher_n:
+            result.update(
+                sf_policy_ce=teacher_ce / teacher_n, sf_policy_top1=teacher_correct / teacher_n
+            )
+        return result
 
 
 def _summarise(per: Mapping[int, torch.Tensor], value_weight: float) -> dict[str, Any]:
@@ -296,7 +348,7 @@ def _prune_checkpoints(directory: Path, keep: int) -> None:
         old.unlink()
 
 
-def _loader(dataset: ShardDataset, workers: int) -> DataLoader:
+def _loader(dataset: ShardDataset | LabelDataset, workers: int) -> DataLoader:
     if workers == 0:
         return DataLoader(dataset, batch_size=None)
     return DataLoader(
@@ -371,29 +423,33 @@ def train(
     if smoke:
         weights = {e.source: 1.0 for e in entries}
     device = resolve_device(cfg.device)
-    shape = NetShape.from_config(cfg.model, cfg.data.history_plies)
     torch.manual_seed(cfg.seed)
-    model = HumanNet(shape)
     lr = cfg.train.lr if mode == "pretrain" else cfg.train.finetune_lr
     init_path: Path | None = None
     if mode == "finetune" and payload is None:
         start_from = init or paths.best_model
         init_path = Path(start_from)
-        base, base_payload = load_model(start_from)
-        if NetShape(**base_payload["shape"]) != shape:
+        model, base_payload = load_model(start_from)
+        if init is None:
+            cfg = config_for_model(cfg, base_payload["shape"])
+        elif model.shape != NetShape.from_config(cfg.model, cfg.data.history_plies):
             raise ValueError(f"{start_from} has a different network shape than the config")
-        model.load_state_dict(base.state_dict())
         log.info("fine-tuning from %s", start_from)
+    else:
+        model = HumanNet(NetShape.from_config(cfg.model, cfg.data.history_plies))
+    shape = model.shape
     model.to(device)
     trainer = Trainer(model, cfg, device, lr, total_steps)
 
     step, cursor, best_top1 = 0, {}, None
+    best_sf: float | None = None  # Stockfish-label runs: lowest policy + weighted sf value loss
     if payload:
         model.load_state_dict(payload["model"])
         trainer.optimizer.load_state_dict(payload["optimizer"])
         trainer.scheduler.load_state_dict(payload["scheduler"])
         trainer.micro_batch = payload.get("micro_batch", trainer.micro_batch)
         step, cursor, best_top1 = payload["step"], dict(payload["cursor"]), payload["best_top1"]
+        best_sf = payload.get("best_sf")
         _set_rng_state(payload["rng"])
     if not (run_dir / "config.yaml").exists():
         (run_dir / "config.yaml").write_text(dump_yaml(cfg), encoding="utf-8")
@@ -431,6 +487,29 @@ def train(
             "validation set: %s positions (%.0fs)", f"{len(val_set):,}", time.monotonic() - started
         )
 
+    label_train: list[Path] = []
+    sf_holdout = []
+    if cfg.train.sf_labels:
+        label_train, held = split_chunks(
+            paths.root / cfg.train.sf_labels, cfg.train.sf_holdout_chunks
+        )
+        budget = cfg.train.sf_val_positions
+        for i, path in enumerate(held):
+            if budget == 0:
+                break
+            limit = math.ceil(budget / (len(held) - i))
+            chunk = load_label_chunk(path, limit)
+            if cfg.train.sf_policy_mix and chunk.teacher_move is None:
+                raise ValueError("sf_policy_mix requires label --policy")
+            sf_holdout.append(chunk)
+            budget -= len(chunk)
+        log.info(
+            "Stockfish labels: %d train chunks, %s holdout positions, value mix %.2f",
+            len(label_train),
+            f"{sum(map(len, sf_holdout)):,}",
+            cfg.train.sf_value_mix,
+        )
+
     def checkpoint_payload() -> dict[str, Any]:
         return {
             "kind": "checkpoint",
@@ -449,6 +528,7 @@ def train(
             "manifest_hash": data_hash,
             "cursor": dict(cursor),
             "best_top1": best_top1,
+            "best_sf": best_sf,
             "rng": _rng_state(),
             "replay": replay.to_payload() if replay is not None else None,
             "init": str(init_path) if init_path else (payload or {}).get("init"),
@@ -456,19 +536,38 @@ def train(
         }
 
     def validate() -> dict[str, Any]:
-        nonlocal best_top1
+        nonlocal best_top1, best_sf
         if val_set is None or not len(val_set):
             return {}
         started = time.monotonic()
         result = trainer.evaluate(val_set.batches(cfg.train.batch_size, sample_options(cfg, False)))
+        sf_note = ""
+        if sf_holdout:
+            batches = (
+                batch
+                for chunk in sf_holdout
+                for batch in holdout_batches(
+                    chunk, cfg.train.batch_size, sample_options(cfg, False)
+                )
+            )
+            result.update(trainer.evaluate_sf(batches))
+            sf_note = f" sf_ce {result['sf_value_ce']:.4f} sf_mse {result['sf_score_mse']:.4f}"
         result.update(kind="val", step=step, seconds=round(time.monotonic() - started, 1))
         metrics.write(result)
         print(
             f"val step {step}: top1 {result['top1']:.4f} top3 {result['top3']:.4f} "
-            f"policy {result['policy_loss']:.4f} value {result['value_loss']:.4f}"
+            f"policy {result['policy_loss']:.4f} value {result['value_loss']:.4f}{sf_note}"
         )
-        if best_top1 is None or result["top1"] > best_top1:
+        improved = best_top1 is None or result["top1"] > best_top1
+        if improved:
             best_top1 = result["top1"]
+        if sf_holdout:  # best.pt follows the combined loss against Stockfish
+            mix = cfg.train.sf_policy_mix
+            policy = (1 - mix) * result["policy_loss"] + mix * result.get("sf_policy_ce", 0.0)
+            combined = policy + cfg.train.value_weight * result["sf_value_ce"]
+            improved = best_sf is None or combined < best_sf
+            best_sf = combined if improved else best_sf
+        if improved:
             best = checkpoint_payload()
             for key in ("optimizer", "scheduler", "rng"):
                 best.pop(key)
@@ -486,16 +585,27 @@ def train(
     try:
         while step < total_steps:
             segment_end = min(total_steps, (step // every + 1) * every)
-            dataset = ShardDataset(
-                train_sources,
-                weights,
-                batch_size=cfg.train.batch_size,
-                shuffle_buffer=cfg.data.shuffle_buffer,
-                options=options,
-                seed=cfg.seed,
-                cursor=cursor,
-                segment=step,
-            )
+            dataset: ShardDataset | LabelDataset
+            if label_train:
+                dataset = LabelDataset(
+                    label_train,
+                    batch_size=cfg.train.batch_size,
+                    options=options,
+                    mix=cfg.train.sf_value_mix,
+                    seed=cfg.seed,
+                    segment=step,
+                )
+            else:
+                dataset = ShardDataset(
+                    train_sources,
+                    weights,
+                    batch_size=cfg.train.batch_size,
+                    shuffle_buffer=cfg.data.shuffle_buffer,
+                    options=options,
+                    seed=cfg.seed,
+                    cursor=cursor,
+                    segment=step,
+                )
             drawn = Counter()
             for raw in _loader(dataset, cfg.train.num_workers):
                 batch = trainer.to_device(raw)

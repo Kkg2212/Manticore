@@ -1,16 +1,16 @@
 # Manticore
 
-A UCI chess engine that learns from human games. Manticore can predict a player's
-next move directly or use Monte Carlo tree search to explore how the game might unfold.
+Manticore is a UCI chess engine trained on human games. A neural network
+ranks candidate moves and evaluates positions. Monte Carlo tree search explores
+the most promising lines within the time available on the clock.
 
 [Installation](#installation) · [Play](#play) · [Training](#training) · [Benchmarks](#benchmarks) · [Development](#development)
 
-| Mode | How it chooses a move | Useful for |
-| --- | --- | --- |
-| **Search** (default) | Explores candidate lines using the network's move probabilities and position evaluations. | Playing games and analysing variations |
-| **HumanMode** | Selects a move from a single network prediction. | Studying human choices and comparing player styles |
+Run the native engine in a chess GUI or build the [WebAssembly version](wasm/README.md)
+for Node.js and browsers. The browser build supports WebGPU acceleration and
+falls back to the CPU if the GPU becomes unavailable.
 
-Both modes use the same checkpoint. The Python package, command-line tool and UCI
+The Python package, command-line tool and UCI
 launcher retain the original `humannet` name. Chess GUIs display the engine as HumanNet.
 
 ## Installation
@@ -41,17 +41,15 @@ In a UCI chess GUI such as Cute Chess or En Croissant, add
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `HumanMode` | Off | Bypasses search and uses the network's move probabilities directly. |
-| `Temperature` | `0` | Selects the top move at zero. Set to `1` in HumanMode to sample from the predicted distribution. |
-| `Player` | `generic` | Conditions predictions on a player identifier from [players.yaml](config/players.yaml). |
-| `Nodes` | `400` | Sets the default search budget per move. |
+| `Threads` | `1` | Accepted for GUI compatibility. Native search batches positions on one device and ignores this setting. |
+| `SyzygyPath` | `data/syzygy` | Points to optional endgame tablebases. |
 | `MultiPV` | `1` | Controls how many candidate lines the engine reports. |
 | `UCI_ShowWDL` | On | Reports estimated win, draw and loss probabilities. |
 | `MoveOverhead` | `30` | Reserves milliseconds for communication delays. |
 
-For a repeatable comparison, load the same position twice with `Temperature` set
-to `0`. Try HumanMode first, then turn it off to see whether search changes the
-network's first choice.
+Set `MultiPV` to `3` to compare the engine's three leading lines during analysis.
+The [WebAssembly guide](wasm/README.md) covers browser-specific settings,
+including GPU selection and batch size.
 
 Use the engine for offline play, analysis or permitted bot games. Keep engine
 assistance out of live human competition.
@@ -62,7 +60,9 @@ Manticore collects games from Chess.com and Lichess, filters duplicates and
 splits games by month. A residual network learns two tasks from each position.
 The **policy head** predicts the move played, and the **value head** estimates
 the game outcome. Search uses the policy to prioritise moves and the value to
-evaluate the positions it reaches.
+evaluate the positions it reaches. Optional fine-tuning uses Stockfish evaluations
+and move choices from training positions. The engine runs independently of
+Stockfish during play.
 
 Review [data and training settings](config/default.yaml) and the
 [player list](config/players.yaml) before starting. The default collection can

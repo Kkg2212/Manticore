@@ -13,6 +13,12 @@ exactly the batches an uninterrupted run would have.
 Batches are dicts of tensors: ``planes`` (B, C, 8, 8) float32, ``legal`` (B, 4672) bool,
 ``move``, ``result`` (0 loss, 1 draw, 2 win for the mover), ``player``, ``rating`` and
 ``source`` (int64), and ``weight`` (float32 loss weight).
+
+Game-context targets for the auxiliary heads come from the record's neighbours in its game:
+``remaining`` (plies left in the game, this move included), ``reply`` (the move played
+next, in the replier's own frame; -1 at the game's end) and ``rating_diff`` (mover's rating
+bucket minus the opponent's, clipped to +-RATING_DIFF_CLIP and shifted to be >= 1; 0 when
+either rating is unknown).
 """
 
 from __future__ import annotations
@@ -25,9 +31,19 @@ import numpy as np
 import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
-from humannet.prep.encode import RECORD_DTYPE, record_to_board, records_to_planes
+from humannet.prep.encode import (
+    RECORD_DTYPE,
+    rating_bucket,
+    record_to_board,
+    records_to_planes,
+)
 from humannet.prep.moves import POLICY_SIZE, legal_indices
 from humannet.prep.shards import Shard, ShardEntry, load_shard, stable_seed
+
+RATING_DIFF_CLIP = 8  # buckets of 100 rating points
+RATING_DIFF_UNKNOWN = 0
+RATING_DIFF_EVEN = RATING_DIFF_CLIP + 1  # the code for equal ratings
+RATING_DIFF_CODES = 2 * RATING_DIFF_CLIP + 2
 
 # Material values for "decided" positions, by piece code 1-6 (ours) and 7-12 (theirs).
 _PIECE_VALUES = np.array([0, 1, 3, 3, 5, 9, 0, -1, -3, -3, -5, -9, 0], dtype=np.int16)
@@ -39,9 +55,12 @@ class SampleOptions:
 
     history_plies: int = 0
     skip_plies: int = 0
+    min_rating: int = 0  # training stream only: skip moves by players rated below this
     decided_weight: float = 1.0
     decided_material: int = 5
     player_dropout: float = 0.0
+    rating_diff_dropout: float = 0.0  # chance the rating difference is hidden (code 0)
+    policy_result_weights: tuple[float, float, float] = (1.0, 1.0, 1.0)  # loss, draw, win
 
 
 @dataclass(frozen=True)
@@ -84,6 +103,36 @@ def history_for(records: np.ndarray, starts: np.ndarray, idx: np.ndarray, depth:
         ok = prev >= starts[idx]
         out[ok, k - 1] = records[prev[ok]]
     return out
+
+
+def game_context(
+    records: np.ndarray, starts: np.ndarray, ends: np.ndarray, idx: np.ndarray
+) -> np.ndarray:
+    """``(len(idx), 3)`` int64: remaining plies, reply move (-1 if none), rating-diff code.
+
+    ``starts``/``ends`` give, per record, the first index of its game and one past the last.
+    """
+    out = np.zeros((len(idx), 3), dtype=np.int64)
+    first, end = starts[idx], ends[idx]
+    out[:, 0] = end - idx
+    has_next = idx + 1 < end
+    out[:, 1] = -1
+    out[has_next, 1] = records["move"][idx[has_next] + 1]
+    # the opponent's rating: the next record's, else the previous one's in the same game
+    opp_at = np.where(has_next, idx + 1, np.maximum(idx - 1, first))
+    opp_ok = has_next | (idx - 1 >= first)
+    mover = records["rating"][idx].astype(np.int64)
+    opp = records["rating"][opp_at].astype(np.int64)
+    known = opp_ok & (mover > 0) & (opp > 0)
+    diff = np.clip(mover - opp, -RATING_DIFF_CLIP, RATING_DIFF_CLIP) + RATING_DIFF_EVEN
+    out[:, 2] = np.where(known, diff, RATING_DIFF_UNKNOWN)
+    return out
+
+
+def game_bounds(offsets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per record: index of its game's first record and one past its last."""
+    lengths = np.diff(offsets)
+    return np.repeat(offsets[:-1], lengths), np.repeat(offsets[1:], lengths)
 
 
 def shard_order(source: SourceShards, seed: int, start: int, count: int) -> list[int]:
@@ -134,6 +183,7 @@ class _Stream:
         self.options = options
         self.shard: Shard | None = None
         self.starts = np.zeros(0, dtype=np.int64)
+        self.ends = np.zeros(0, dtype=np.int64)
         self.order = np.zeros(0, dtype=np.int64)
         self.pos = 0
 
@@ -143,20 +193,23 @@ class _Stream:
             self.next_k += self.step
             index = shard_order(self.source, self.seed, k, 1)[0]
             shard = load_shard(self.source.paths[index])
-            lengths = np.diff(shard.offsets)
-            starts = np.repeat(shard.offsets[:-1], lengths)
+            starts, ends = game_bounds(shard.offsets)
             eligible = np.arange(len(shard.records))
             if self.options.skip_plies:
                 eligible = eligible[eligible - starts >= self.options.skip_plies]
+            if self.options.min_rating:
+                bucket = shard.records["rating"][eligible]
+                floor = rating_bucket(self.options.min_rating)
+                eligible = eligible[(bucket == 0) | (bucket >= floor)]  # 0 = unknown, kept
             if len(eligible):
-                self.shard, self.starts = shard, starts
+                self.shard, self.starts, self.ends = shard, starts, ends
                 self.order = self.rng.permutation(eligible)
                 self.pos = 0
                 return
         raise RuntimeError(f"source {self.source.name} has no usable positions")
 
-    def take(self, n: int) -> tuple[np.ndarray, np.ndarray | None]:
-        records, history = [], []
+    def take(self, n: int) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
+        records, history, context = [], [], []
         depth = self.options.history_plies
         while n > 0:
             if self.shard is None or self.pos >= len(self.order):
@@ -166,10 +219,11 @@ class _Stream:
             self.pos += len(idx)
             n -= len(idx)
             records.append(self.shard.records[idx])
+            context.append(game_context(self.shard.records, self.starts, self.ends, idx))
             if depth:
                 history.append(history_for(self.shard.records, self.starts, idx, depth))
         hist = np.concatenate(history) if depth else None
-        return np.concatenate(records), hist
+        return np.concatenate(records), hist, np.concatenate(context)
 
 
 def sample_weights(records: np.ndarray, options: SampleOptions) -> np.ndarray:
@@ -179,6 +233,12 @@ def sample_weights(records: np.ndarray, options: SampleOptions) -> np.ndarray:
         material = _PIECE_VALUES[records["pieces"]].sum(axis=1)
         weights[np.abs(material) >= options.decided_material] = options.decided_weight
     return weights
+
+
+def policy_weights(records: np.ndarray, options: SampleOptions) -> np.ndarray:
+    """Extra policy-loss weight per record by the mover's game result (loss, draw, win)."""
+    table = np.asarray(options.policy_result_weights, dtype=np.float32)
+    return table[records["result"].astype(np.int64)]
 
 
 def legal_mask_batch(records: np.ndarray) -> np.ndarray:
@@ -195,12 +255,23 @@ def make_batch(
     options: SampleOptions,
     rng: np.random.Generator | None = None,
     legal: np.ndarray | None = None,
+    context: np.ndarray | None = None,
 ) -> dict[str, torch.Tensor]:
     """Tensors for a batch of records (see the module docstring)."""
     player = records["player"].astype(np.int64)
     if rng is not None and options.player_dropout > 0:
         player[rng.random(len(records)) < options.player_dropout] = 0
+    if context is None:
+        context = np.zeros((len(records), 3), dtype=np.int64)
+        context[:, 1] = -1
+    rating_diff = context[:, 2].copy()
+    if rng is not None and options.rating_diff_dropout > 0:
+        rating_diff[rng.random(len(records)) < options.rating_diff_dropout] = RATING_DIFF_UNKNOWN
     return {
+        "remaining": torch.from_numpy(context[:, 0].copy()),
+        "reply": torch.from_numpy(context[:, 1].copy()),
+        "rating_diff": torch.from_numpy(rating_diff),
+        "policy_weight": torch.from_numpy(policy_weights(records, options)),
         "planes": torch.from_numpy(records_to_planes(records, history)),
         "legal": torch.from_numpy(legal_mask_batch(records) if legal is None else legal),
         "move": torch.from_numpy(records["move"].astype(np.int64)),
@@ -265,33 +336,39 @@ class ShardDataset(IterableDataset):
         buf_rec = np.zeros(size, dtype=RECORD_DTYPE)
         depth = self.options.history_plies
         buf_hist = np.zeros((size, depth), dtype=RECORD_DTYPE) if depth else None
+        buf_ctx = np.zeros((size, 3), dtype=np.int64)
         filled = 0
         while True:
             counts = rng.multinomial(n, self.probs)
             parts = [s.take(int(c)) for s, c in zip(streams, counts, strict=True) if c]
             records = np.concatenate([p[0] for p in parts])
             history = np.concatenate([p[1] for p in parts]) if depth else None
+            context = np.concatenate([p[2] for p in parts])
             if filled < size:
                 take = min(n, size - filled)
                 buf_rec[filled : filled + take] = records[:take]
+                buf_ctx[filled : filled + take] = context[:take]
                 if buf_hist is not None and history is not None:
                     buf_hist[filled : filled + take] = history[:take]
                 filled += take
                 if filled < size:
                     continue
                 records, history = records[take:], (history[take:] if depth else None)
+                context = context[take:]
                 if not len(records):
                     continue
             slots = rng.choice(size, len(records), replace=False)
             out_rec = buf_rec[slots].copy()
             buf_rec[slots] = records
+            out_ctx = buf_ctx[slots].copy()
+            buf_ctx[slots] = context
             out_hist = None
             if buf_hist is not None and history is not None:
                 out_hist = buf_hist[slots].copy()
                 buf_hist[slots] = history
             if len(out_rec) < n:
                 continue
-            yield make_batch(out_rec, out_hist, self.options, rng)
+            yield make_batch(out_rec, out_hist, self.options, rng, context=out_ctx)
 
 
 @dataclass
@@ -302,6 +379,7 @@ class FixedSample:
     history: np.ndarray | None
     legal_flat: np.ndarray
     legal_offsets: np.ndarray
+    context: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.records)
@@ -315,7 +393,8 @@ class FixedSample:
                     i - lo, self.legal_flat[self.legal_offsets[i] : self.legal_offsets[i + 1]]
                 ] = True
             hist = None if self.history is None else self.history[lo:hi]
-            yield make_batch(self.records[lo:hi], hist, options, legal=legal)
+            ctx = None if self.context is None else self.context[lo:hi]
+            yield make_batch(self.records[lo:hi], hist, options, legal=legal, context=ctx)
 
 
 def fixed_sample(
@@ -330,7 +409,7 @@ def fixed_sample(
     shard in memory at a time. With ``skip_plies`` the skipped positions are dropped after
     drawing, so a source can come out a little short.
     """
-    records, history = [], []
+    records, history, context = [], [], []
     depth = options.history_plies
     for name in sorted(sources):
         source = sources[name]
@@ -344,10 +423,11 @@ def fixed_sample(
             if not len(mine):
                 continue
             shard = load_shard(path)
-            starts = np.repeat(shard.offsets[:-1], np.diff(shard.offsets))
+            starts, ends = game_bounds(shard.offsets)
             if options.skip_plies:
                 mine = mine[mine - starts[mine] >= options.skip_plies]
             records.append(shard.records[mine])
+            context.append(game_context(shard.records, starts, ends, mine))
             if depth:
                 history.append(history_for(shard.records, starts, mine, depth))
     recs = np.concatenate(records) if records else np.zeros(0, dtype=RECORD_DTYPE)
@@ -362,4 +442,5 @@ def fixed_sample(
         flat.append(idx)
         offsets.append(offsets[-1] + len(idx))
     legal_flat = np.concatenate(flat) if flat else np.zeros(0, np.uint16)
-    return FixedSample(recs, hist, legal_flat.astype(np.int64), np.array(offsets, np.int64))
+    ctx = np.concatenate(context) if context else np.zeros((0, 3), np.int64)
+    return FixedSample(recs, hist, legal_flat.astype(np.int64), np.array(offsets, np.int64), ctx)
