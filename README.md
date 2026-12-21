@@ -4,7 +4,7 @@ Manticore is a UCI chess engine trained on human games. A neural network
 ranks candidate moves and evaluates positions. Monte Carlo tree search explores
 the most promising lines within the time available on the clock.
 
-[Installation](#installation) · [Play](#play) · [WebAssembly](#webassembly) · [Training](#training) · [Benchmarks](#benchmarks) · [Development](#development) · [License](#license)
+[Installation](#installation) · [Play](#play) · [WebAssembly](#webassembly) · [Training](#training) · [Benchmarks](#benchmarks) · [Contributing](#contributing) · [Development](#development) · [License](#license)
 
 Run the native engine in a chess GUI, or use the ready-made
 [WebAssembly engine](wasm) in Node.js or a browser. The browser build supports
@@ -131,6 +131,23 @@ strength is measured separately. To benchmark the active model against the
 [bundled Stockfish.js opponent](bench/README.md), install Node.js and run
 `uv run manticore eval ladder`. Compare results under the same time control,
 hardware and search settings.
+
+## Contributing
+
+Anyone can help make Manticore stronger. A missed tactic, a reproducible
+time loss or a faster way to evaluate positions is a good place to start.
+
+1. [Report an issue](https://github.com/Kkg2212/Manticore/issues/new) with a
+   position and steps to reproduce it, or [fork the repository](https://github.com/Kkg2212/Manticore/fork)
+   and make a change on a new branch.
+2. Run the [development checks](#development). For strength or speed claims,
+   include a comparison against the current engine under the same conditions.
+3. Open a pull request against `main`. **@Kkg2212 reviews and approves
+   contributions before merge.**
+
+The [contribution guide](CONTRIBUTING.md) covers setup, regression tests,
+paired matches and submitting a pull request. The default tests run without
+a trained checkpoint.
 
 ## Development
 
