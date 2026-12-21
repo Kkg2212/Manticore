@@ -85,7 +85,9 @@ def test_handshake_lists_the_options(uci: UciProcess) -> None:
     assert lines == ["readyok"]
     uci.send("position startpos", "go nodes 4")
     _, lines = bestmove(uci, deadline)
-    assert lines[0].startswith("info string loaded tiny.pt (1x16, step 0) on cpu")
+    # A fresh checkout can report missing optional Syzygy tables before the model loads.
+    loaded = "info string loaded tiny.pt (1x16, step 0) on cpu"
+    assert any(line.startswith(loaded) for line in lines), lines
 
 
 def test_thirty_random_positions_get_legal_bestmoves(uci: UciProcess) -> None:
