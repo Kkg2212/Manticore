@@ -21,7 +21,14 @@ import httpx
 import pytest
 import zstandard
 
-from manticore.paths import Paths
+from manticore.paths import Paths, get_paths
+
+requires_benchmark = pytest.mark.skipif(
+    shutil.which("node") is None
+    or not get_paths().stockfish_js.is_file()
+    or not get_paths().stockfish_wasm.is_file(),
+    reason="optional Node.js benchmark unavailable (see README.md#benchmarks)",
+)
 
 TESTS = Path(__file__).parent
 FIXTURES = TESTS / "fixtures"

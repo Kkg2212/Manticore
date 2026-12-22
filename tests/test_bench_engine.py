@@ -7,7 +7,6 @@ python-chess, the way the evaluation code will use it.
 
 from __future__ import annotations
 
-import shutil
 import time
 from collections.abc import Iterator
 
@@ -15,6 +14,7 @@ import chess
 import chess.engine
 import pytest
 
+from conftest import requires_benchmark
 from manticore.config import BenchConfig
 from manticore.eval.bench import bench_command, bench_info, open_bench_engine
 from manticore.paths import get_paths
@@ -23,7 +23,7 @@ from uci_helpers import UciProcess
 FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
 TIMEOUT = 60.0
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+pytestmark = requires_benchmark
 
 
 def test_raw_uci_conversation_returns_legal_move() -> None:

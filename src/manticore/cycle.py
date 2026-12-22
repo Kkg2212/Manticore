@@ -1,6 +1,6 @@
 """One continuous-learning cycle: ingest, prep, fine-tune on a replay mix, gate, promote.
 
-``manticore cycle`` (nightly via ``ops/``) does, in order:
+``manticore cycle`` does, in order:
 
 1. take ``data/cycle.lock`` (an flock, so a crashed run never leaves a stale lock); if
    another cycle holds it, log that and stop.

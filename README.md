@@ -127,10 +127,19 @@ appears among the network's three highest-ranked choices.
 | **Overall** | **55.9%** | **84.4%** |
 
 These figures describe one checkpoint's agreement with human moves. Playing
-strength is measured separately. To benchmark the active model against the
-[bundled Stockfish.js opponent](bench/README.md), install Node.js and run
-`uv run manticore eval ladder`. Compare results under the same time control,
-hardware and search settings.
+strength is measured separately. To run the strength ladder, install Node.js
+and npm, then set up the optional [Stockfish.js 19](https://github.com/nmrugg/stockfish.js)
+opponent (GPLv3) once from the repository root.
+
+```sh
+mkdir -p bench
+npm install --prefix bench --ignore-scripts --no-save --no-package-lock stockfish@19.0.2
+cp bench/node_modules/stockfish/bin/stockfish-19.js bench/stockfish.js
+cp bench/node_modules/stockfish/bin/stockfish-19.wasm bench/stockfish.wasm
+```
+
+Run `uv run manticore eval ladder` with an active model. Compare results
+under the same time control, hardware and search settings.
 
 ## Contributing
 
@@ -158,7 +167,7 @@ uv run ruff check src tests
 
 The [Python source](src/manticore) contains the training pipeline, evaluation
 tools and [UCI implementation](src/manticore/engine/uci.py). See the
-[test suite](tests) for examples and [ops](ops) for scheduled training scripts.
+[test suite](tests) for examples.
 
 Manticore uses [PyTorch](https://pytorch.org/) for training and
 [python-chess](https://github.com/niklasf/python-chess) for chess rules and game

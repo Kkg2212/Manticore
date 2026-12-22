@@ -12,3 +12,13 @@ __pycache__/
 .ruff_cache/
 src/manticore/engine/_native/
 /wasm/build/
+
+# Local project notes, training runs and macOS scheduling
+/BUILD_PROMPT.md
+/config/step2.yaml
+/config/teacher-policy*.yaml
+/ops/
+/tests/test_ops.py
+
+# Optional Stockfish.js benchmark
+/bench/

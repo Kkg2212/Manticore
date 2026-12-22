@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import sys
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import chess.engine
 import chess.pgn
 import pytest
 
-from conftest import FIXTURES
+from conftest import FIXTURES, requires_benchmark
 from manticore.config import BenchConfig
 from manticore.eval.ladder import estimate_rating
 from manticore.eval.match import (
@@ -194,7 +193,7 @@ def test_sprt_can_stop_a_match_early(tiny_model_path, tmp_path: Path) -> None:
     assert result.sprt == "H1" and len(result.games) < 40
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@requires_benchmark
 def test_short_match_against_the_benchmark(tiny_model_path, tmp_path: Path) -> None:
     opponent = bench_spec(get_paths(), BenchConfig(), movetime_ms=20, elo=1320)
     result = run_match(

@@ -22,7 +22,8 @@ opening an issue first to agree on how to measure the improvement.
 
 1. [Fork Manticore](https://github.com/Kkg2212/Manticore/fork) on GitHub.
 2. Install [uv](https://docs.astral.sh/uv/) on macOS or Linux. A C compiler
-   enables native search tests. Node.js enables Stockfish benchmark tests.
+   enables native search tests. For optional benchmark tests,
+   follow the [Stockfish setup](README.md#benchmarks).
 3. Replace `YOUR_USERNAME` with your GitHub username and choose a branch name
    that describes the change.
 

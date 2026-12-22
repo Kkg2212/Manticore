@@ -154,10 +154,6 @@ class Paths:
         """One JSON line per `manticore cycle` run, including the ones that stopped early."""
         return self.runs / "cycles.jsonl"
 
-    @property
-    def ops(self) -> Path:
-        return self.root / "ops"
-
     def default_model(self) -> Path | None:
         """``models/best/model.pt`` once a model has been promoted, else the newest
         ``best.pt`` of any training run, else None."""

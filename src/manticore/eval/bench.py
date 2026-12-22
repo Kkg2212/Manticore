@@ -34,7 +34,9 @@ def bench_command(paths: Paths | None = None, node: str = "node") -> list[str]:
         raise FileNotFoundError(f"node executable {node!r} not found on PATH")
     for required in (paths.stockfish_js, paths.stockfish_wasm):
         if not required.is_file():
-            raise FileNotFoundError(f"benchmark engine file missing: {required}")
+            raise FileNotFoundError(
+                f"Missing {required}. See the Benchmarks section in README.md for setup."
+            )
     return [node_path, str(paths.stockfish_js)]
 
 

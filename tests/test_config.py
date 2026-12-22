@@ -22,7 +22,6 @@ from manticore.config import (
 )
 from manticore.paths import Paths, get_paths
 
-# Section 14 of BUILD_PROMPT.md, verbatim.
 SPEC_DEFAULTS = yaml.safe_load(
     """
 seed: 1234
